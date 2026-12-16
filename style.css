@@ -891,6 +891,24 @@ html, body {
   border-color: rgba(239, 68, 68, 0.4);
 }
 
+.table-action-btn.save {
+  color: #86efac;
+  border-color: rgba(34, 197, 94, 0.55);
+  background: rgba(34, 197, 94, 0.14);
+}
+
+.cell-input,
+.cell-select {
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: rgba(0, 0, 0, 0.5);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 13px;
+}
+
 /* 設定分頁 */
 .settings-grid {
   display: grid;

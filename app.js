@@ -18,6 +18,8 @@
   const store = new window.RaffleStore(initialEventId);
 
   let selectedPrizeId = null;
+  let editingGuestId = null;
+  let editingPrizeId = null;
   let isRolling = false;
   let rollTimer = null;
   let audioCtx = null;
@@ -60,6 +62,7 @@
     inputImportGuests: document.getElementById("inputImportGuests"),
     guestImportMode: document.getElementById("guestImportMode"),
     btnDownloadGuestTpl: document.getElementById("btnDownloadGuestTpl"),
+    btnExportGuests: document.getElementById("btnExportGuests"),
     btnLoadDemoData: document.getElementById("btnLoadDemoData"),
     guestSearch: document.getElementById("guestSearch"),
     guestRoleFilter: document.getElementById("guestRoleFilter"),
@@ -75,6 +78,7 @@
     inputImportPrizes: document.getElementById("inputImportPrizes"),
     prizeImportMode: document.getElementById("prizeImportMode"),
     btnDownloadPrizeTpl: document.getElementById("btnDownloadPrizeTpl"),
+    btnExportPrizes: document.getElementById("btnExportPrizes"),
     btnClearPrizes: document.getElementById("btnClearPrizes"),
     formAddPrize: document.getElementById("formAddPrize"),
     newPrizeName: document.getElementById("newPrizeName"),
@@ -531,6 +535,26 @@
     el.guestTableBody.innerHTML = filtered
       .map((g, i) => {
         const win = wonMap.get(g.id);
+        if (editingGuestId === g.id) {
+          return `
+            <tr data-edit-guest-row="${escapeHtml(g.id)}">
+              <td>${i + 1}</td>
+              <td><input type="text" class="cell-input" id="editGuestName" value="${escapeHtml(g.name)}" /></td>
+              <td>
+                <select class="cell-select" id="editGuestRole">
+                  <option value="staff" ${g.role === "staff" ? "selected" : ""}>教職員工</option>
+                  <option value="volunteer" ${g.role === "volunteer" ? "selected" : ""}>志工</option>
+                </select>
+              </td>
+              <td><input type="text" class="cell-input" id="editGuestUnit" value="${escapeHtml(g.unit || "")}" /></td>
+              <td>${win ? `<span class="status-won">已中獎（${escapeHtml(win.prizeName)}）</span>` : `<span class="status-wait">尚未中獎</span>`}</td>
+              <td>
+                <button class="table-action-btn save" data-save-guest="${escapeHtml(g.id)}">儲存</button>
+                <button class="table-action-btn" data-cancel-guest>取消</button>
+              </td>
+            </tr>
+          `;
+        }
         return `
           <tr>
             <td>${i + 1}</td>
@@ -539,6 +563,7 @@
             <td>${escapeHtml(g.unit || "-")}</td>
             <td>${win ? `<span class="status-won">已中獎（${escapeHtml(win.prizeName)}）</span>` : `<span class="status-wait">尚未中獎</span>`}</td>
             <td>
+              <button class="table-action-btn" data-edit-guest="${escapeHtml(g.id)}">編輯</button>
               <button class="table-action-btn del" data-del-guest="${escapeHtml(g.id)}">刪除</button>
             </td>
           </tr>
@@ -546,9 +571,52 @@
       })
       .join("");
 
+    el.guestTableBody.querySelectorAll("[data-edit-guest]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        editingGuestId = btn.dataset.editGuest;
+        renderGuestTable();
+        el.guestTableBody.querySelector("#editGuestName")?.focus();
+      });
+    });
+
+    el.guestTableBody.querySelectorAll("[data-cancel-guest]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        editingGuestId = null;
+        renderGuestTable();
+      });
+    });
+
+    el.guestTableBody.querySelectorAll("[data-save-guest]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const id = btn.dataset.saveGuest;
+        const name = (el.guestTableBody.querySelector("#editGuestName")?.value || "").trim();
+        const role = el.guestTableBody.querySelector("#editGuestRole")?.value || "staff";
+        const unit = (el.guestTableBody.querySelector("#editGuestUnit")?.value || "").trim();
+        if (!name) return toast("來賓姓名不可空白");
+        editingGuestId = null;
+        await store.save((s) => {
+          const target = s.guests.find((x) => x.id === id);
+          if (target) {
+            target.name = name;
+            target.role = role;
+            target.unit = unit;
+          }
+          s.winners.forEach((w) => {
+            if (w.guestId === id) {
+              w.guestName = name;
+              w.guestRole = role;
+              w.guestUnit = unit;
+            }
+          });
+        });
+        toast(`已更新來賓：${name}`);
+      });
+    });
+
     el.guestTableBody.querySelectorAll("[data-del-guest]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const id = btn.dataset.delGuest;
+        if (editingGuestId === id) editingGuestId = null;
         await store.save((s) => {
           s.guests = s.guests.filter((g) => g.id !== id);
           s.winners = s.winners.filter((w) => w.guestId !== id);
@@ -570,6 +638,21 @@
     el.prizeTableBody.innerHTML = state.prizes
       .map((p, idx) => {
         const rem = getPrizeRemaining(state, p.id);
+        if (editingPrizeId === p.id) {
+          return `
+            <tr data-edit-prize-row="${escapeHtml(p.id)}">
+              <td>${idx + 1}</td>
+              <td><input type="text" class="cell-input" id="editPrizeName" value="${escapeHtml(p.name)}" /></td>
+              <td><input type="number" class="cell-input" id="editPrizeValue" min="0" step="1" value="${Number(p.value || 0)}" /></td>
+              <td><input type="number" class="cell-input" id="editPrizeQty" min="1" step="1" value="${Number(p.quantity || 1)}" /></td>
+              <td><input type="text" class="cell-input" id="editPrizeSponsor" value="${escapeHtml(p.sponsor || "")}" /></td>
+              <td>
+                <button class="table-action-btn save" data-save-prize="${escapeHtml(p.id)}">儲存</button>
+                <button class="table-action-btn" data-cancel-prize>取消</button>
+              </td>
+            </tr>
+          `;
+        }
         return `
           <tr>
             <td>${idx + 1}</td>
@@ -578,6 +661,7 @@
             <td>${rem} / ${p.quantity}</td>
             <td>${escapeHtml(p.sponsor || "-")}</td>
             <td>
+              <button class="table-action-btn" data-edit-prize="${escapeHtml(p.id)}">編輯</button>
               <button class="table-action-btn" data-move-prize="${idx}" data-dir="-1" title="上移">↑</button>
               <button class="table-action-btn" data-move-prize="${idx}" data-dir="1" title="下移">↓</button>
               <button class="table-action-btn del" data-del-prize="${escapeHtml(p.id)}">刪除</button>
@@ -586,6 +670,53 @@
         `;
       })
       .join("");
+
+    el.prizeTableBody.querySelectorAll("[data-edit-prize]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        editingPrizeId = btn.dataset.editPrize;
+        renderPrizeTable();
+        el.prizeTableBody.querySelector("#editPrizeName")?.focus();
+      });
+    });
+
+    el.prizeTableBody.querySelectorAll("[data-cancel-prize]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        editingPrizeId = null;
+        renderPrizeTable();
+      });
+    });
+
+    el.prizeTableBody.querySelectorAll("[data-save-prize]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const id = btn.dataset.savePrize;
+        const name = (el.prizeTableBody.querySelector("#editPrizeName")?.value || "").trim();
+        const value = parseCurrency(el.prizeTableBody.querySelector("#editPrizeValue")?.value);
+        const qty = parseInt(el.prizeTableBody.querySelector("#editPrizeQty")?.value || "1", 10);
+        const sponsor = (el.prizeTableBody.querySelector("#editPrizeSponsor")?.value || "").trim();
+        if (!name) return toast("禮品名稱不可空白");
+        const drawnCount = (store.state.winners || []).filter((w) => w.prizeId === id).length;
+        if (Number.isNaN(qty) || qty < Math.max(1, drawnCount)) {
+          return toast(`數量不可小於已抽出人數（${drawnCount}）`);
+        }
+        editingPrizeId = null;
+        await store.save((s) => {
+          const target = s.prizes.find((x) => x.id === id);
+          if (target) {
+            target.name = name;
+            target.value = value;
+            target.quantity = qty;
+            target.sponsor = sponsor;
+          }
+          s.winners.forEach((w) => {
+            if (w.prizeId === id) {
+              w.prizeName = name;
+              w.prizeValue = value;
+            }
+          });
+        });
+        toast(`已更新禮品：${name}`);
+      });
+    });
 
     el.prizeTableBody.querySelectorAll("[data-move-prize]").forEach((btn) => {
       btn.addEventListener("click", async () => {
@@ -603,6 +734,7 @@
     el.prizeTableBody.querySelectorAll("[data-del-prize]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const id = btn.dataset.delPrize;
+        if (editingPrizeId === id) editingPrizeId = null;
         await store.save((s) => {
           s.prizes = s.prizes.filter((p) => p.id !== id);
         });
@@ -1115,6 +1247,17 @@
         { 姓名: "林志強", 身分: "志工", 處室單位: "家長愛心志工團" }
       ]);
     });
+    el.btnExportGuests.addEventListener("click", () => {
+      if (!store.state.guests.length) return toast("目前無來賓名單可匯出");
+      downloadTemplate(
+        `來賓名單_${new Date().toISOString().slice(0, 10)}.xlsx`,
+        store.state.guests.map((g) => ({
+          姓名: g.name,
+          身分: roleLabel(g.role),
+          處室單位: g.unit || ""
+        }))
+      );
+    });
     el.btnLoadDemoData.addEventListener("click", loadDemoData);
     el.guestSearch.addEventListener("input", renderGuestTable);
     el.guestRoleFilter.addEventListener("change", renderGuestTable);
@@ -1155,6 +1298,18 @@
         { 禮品名稱: "貳獎 高級氣炸鍋", 價值: 3200, 數量: 3, 贊助單位: "家長會" },
         { 禮品名稱: "普獎 保溫瓶禮盒", 價值: 600, 數量: 10, 贊助單位: "校友會" }
       ]);
+    });
+    el.btnExportPrizes.addEventListener("click", () => {
+      if (!store.state.prizes.length) return toast("目前無禮品清單可匯出");
+      downloadTemplate(
+        `禮品清單_${new Date().toISOString().slice(0, 10)}.xlsx`,
+        store.state.prizes.map((p) => ({
+          禮品名稱: p.name,
+          價值: p.value,
+          數量: p.quantity,
+          贊助單位: p.sponsor || ""
+        }))
+      );
     });
     el.btnClearPrizes.addEventListener("click", async () => {
       if (!confirm("確定清空所有禮品清單嗎？")) return;
