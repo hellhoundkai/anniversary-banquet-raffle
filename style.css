@@ -440,6 +440,73 @@ html, body {
   color: var(--gold-light);
 }
 
+.round-pill {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 1.5px;
+  padding: 4px 14px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #f59e0b, #d97706);
+  color: #ffffff;
+  box-shadow: 0 4px 16px rgba(245, 158, 11, 0.45);
+}
+
+.next-round-btn {
+  padding: 13px 22px;
+  border-radius: 999px;
+  border: 1.5px solid #fbbf24;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.28), rgba(217, 119, 6, 0.18));
+  color: var(--gold-light);
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+  animation: rollingBorderPulse 1.2s ease-in-out infinite alternate;
+}
+
+.next-round-card {
+  width: min(490px, 100%);
+  padding: 32px 28px;
+  border-radius: 24px;
+  border: 2px solid var(--border-strong);
+  background: var(--bg-panel);
+  color: var(--text-main);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  box-shadow: var(--shadow-gold);
+  animation: grandReveal 0.45s cubic-bezier(0.18, 1.25, 0.36, 1);
+}
+
+.next-round-icon {
+  font-size: 54px;
+  line-height: 1;
+}
+
+.next-round-card h2 {
+  font-family: "Noto Serif TC", serif;
+  font-size: 28px;
+  color: var(--gold-light);
+  letter-spacing: 2px;
+}
+
+.next-round-desc {
+  font-size: 15px;
+  line-height: 1.7;
+  color: var(--text-muted);
+}
+
+.next-round-actions {
+  margin-top: 8px;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
 .prize-sponsor-tag {
   font-size: 14px;
   color: var(--text-muted);

@@ -50,6 +50,7 @@
       <!-- 當前獎項資訊 -->
       <div class="current-prize-banner" id="currentPrizeBanner">
         <div class="prize-meta-row">
+          <span class="round-pill hidden" id="stageRoundBadge">🔥 第 2 輪加碼摸彩</span>
           <span class="prize-tier-tag" id="stagePrizeTier">精選好禮</span>
           <span class="prize-sponsor-tag" id="stagePrizeSponsor"></span>
         </div>
@@ -95,6 +96,10 @@
         <button id="btnDraw" class="draw-main-btn">
           <span class="btn-shine"></span>
           <span id="btnDrawLabel">開始摸彩</span>
+        </button>
+
+        <button id="btnNextRoundQuick" class="next-round-btn hidden" title="開啟下一輪全體摸彩">
+          ✨ 開啟第 <span id="nextRoundNumLabel">2</span> 輪
         </button>
 
         <button id="btnShowPrizeWinners" class="secondary-btn" title="檢視本獎項已中獎名單">
@@ -251,6 +256,7 @@
               <thead>
                 <tr>
                   <th>#</th>
+                  <th>輪次</th>
                   <th>禮品名稱</th>
                   <th>價值</th>
                   <th>得獎者</th>
@@ -319,6 +325,23 @@
       <div class="modal-footer">
         <span id="sysVersionLabel" class="version-label">v1.0.0 · 校慶晚宴摸彩系統</span>
         <span class="footer-hint">支援 Excel 名單匯入與即時雲端同步</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 進入下一輪提醒彈窗（公開畫面自然喜氣，不洩漏任何內部規則） -->
+  <div id="nextRoundModal" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="next-round-card">
+      <div class="next-round-icon">🎊</div>
+      <h2 id="nextRoundTitle">本輪摸彩圓滿完成！</h2>
+      <p id="nextRoundDesc" class="next-round-desc">
+        場上仍有加碼好禮尚未抽出，是否立即開啟下一輪摸彩，讓全體來賓重新參與抽獎？
+      </p>
+      <div class="next-round-actions">
+        <button id="btnDismissNextRound" class="ghost-btn" type="button">稍後再開啟</button>
+        <button id="btnConfirmNextRound" class="draw-main-btn" style="min-width:210px;padding:13px 30px;font-size:19px;" type="button">
+          ✨ 開啟第 2 輪摸彩
+        </button>
       </div>
     </div>
   </div>

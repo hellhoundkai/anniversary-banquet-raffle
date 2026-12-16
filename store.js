@@ -14,15 +14,17 @@
       eventSubtitle: "ANNIVERSARY GALA LUCKY DRAW",
       theme: "obsidian-gold",
       soundEnabled: true,
+      currentRound: 1,
       guests: [],   // { id, name, role: 'staff' | 'volunteer', unit, note }
       prizes: [],   // { id, name, value: number, quantity: number, sponsor, tier, order }
-      winners: [],  // { id, prizeId, prizeName, prizeValue, guestId, guestName, guestRole, guestUnit, drawnAt }
+      winners: [],  // { id, round, prizeId, prizeName, prizeValue, guestId, guestName, guestRole, guestUnit, drawnAt }
       // 內部進階設定（以混淆鍵名存放，一般畫面不顯示）
       _ext: {
         en: true,
         sg: true,       // staff guarantee 100%
-        vn: 1,          // volunteer ratio numerator (1)
-        vd: 3,          // volunteer ratio denominator (3) -> 1/3
+        vn: 1,          // round 1 volunteer ratio numerator (1)
+        vd: 3,          // round 1 volunteer ratio denominator (3) -> 1/3
+        r2p: 30,        // round 2+ volunteer max percentage (30%)
         bt: 1000,       // big prize value threshold
         pk: "2026"      // secret passcode
       },
@@ -100,6 +102,7 @@
       return {
         ...base,
         ...incoming,
+        currentRound: Math.max(1, Number(incoming.currentRound || 1)),
         guests: Array.isArray(incoming.guests) ? incoming.guests : [],
         prizes: Array.isArray(incoming.prizes) ? incoming.prizes : [],
         winners: Array.isArray(incoming.winners) ? incoming.winners : [],

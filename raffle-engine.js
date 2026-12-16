@@ -1,8 +1,10 @@
 /**
- * 校慶晚宴摸彩核心引擎
+ * 校慶晚宴摸彩核心引擎（支援多輪摸彩）
  * - 使用 Web Crypto API 產生不可預測的均勻隨機數
- * - 每人限中獎一次（不重複）
- * - 支援隱藏進階規則（大獎金額門檻保護、教職員工 100% 保底、志工中獎比例上限）
+ * - 每輪每人限中獎一次；進入下一輪後全員重新獲得抽獎資格
+ * - 第 1 輪：教職員工 100% 保底、志工預設 1/3 上限、大獎門檻保護
+ * - 第 1 輪條件達成（教職員工全數得獎 + 志工達上限）且尚有獎品時，自動回報應提醒進入第 2 輪
+ * - 第 2 輪起：全員重新參賽，志工維持最多 30%（可設定）得獎上限，大獎門檻持續保護
  */
 (function (global) {
   function secureRandomFloat() {
@@ -46,6 +48,15 @@
     return Number.isNaN(num) ? 0 : Math.max(0, num);
   }
 
+  function getCurrentRound(state) {
+    return Math.max(1, Number((state && state.currentRound) || 1));
+  }
+
+  function getRoundWinners(state, roundNum) {
+    const targetRound = roundNum || getCurrentRound(state);
+    return (state.winners || []).filter((w) => Math.max(1, Number(w.round || 1)) === targetRound);
+  }
+
   function getPrizeRemaining(state, prizeId) {
     const prize = (state.prizes || []).find((p) => p.id === prizeId);
     if (!prize) return 0;
@@ -55,18 +66,27 @@
 
   function getInternalStats(state) {
     const guests = state.guests || [];
-    const winners = state.winners || [];
     const prizes = state.prizes || [];
-    const ext = state._ext || { en: true, sg: true, vn: 1, vd: 3, bt: 1000, pk: "2026" };
+    const currentRound = getCurrentRound(state);
+    const roundWinners = getRoundWinners(state, currentRound);
+    const ext = {
+      en: true,
+      sg: true,
+      vn: 1,
+      vd: 3,
+      r2p: 30,
+      bt: 1000,
+      pk: "2026",
+      ...(state._ext || {})
+    };
 
-    const wonIds = new Set(winners.map((w) => w.guestId));
+    const wonIdsThisRound = new Set(roundWinners.map((w) => w.guestId));
     const totalStaff = guests.filter((g) => g.role === "staff").length;
     const totalVol = guests.filter((g) => g.role === "volunteer").length;
-    const wonStaff = guests.filter((g) => g.role === "staff" && wonIds.has(g.id)).length;
-    const wonVol = guests.filter((g) => g.role === "volunteer" && wonIds.has(g.id)).length;
-
-    const ratio = ext.vd > 0 ? Math.min(1, Math.max(0, Number(ext.vn) / Number(ext.vd))) : 0;
-    const volCap = ext.vn <= 0 ? 0 : Math.round(totalVol * ratio);
+    const wonStaff = guests.filter((g) => g.role === "staff" && wonIdsThisRound.has(g.id)).length;
+    const wonVol = guests.filter((g) => g.role === "volunteer" && wonIdsThisRound.has(g.id)).length;
+    const availStaffCount = totalStaff - wonStaff;
+    const availVolCount = totalVol - wonVol;
 
     let totalPrizeSlots = 0;
     let remainingPrizeSlots = 0;
@@ -87,15 +107,44 @@
       }
     });
 
-    const availStaffCount = totalStaff - wonStaff;
-    const availVolCount = totalVol - wonVol;
+    const round1Ratio = ext.vd > 0 ? Math.min(1, Math.max(0, Number(ext.vn) / Number(ext.vd))) : 0;
+    const round2Ratio = Math.min(1, Math.max(0, Number(ext.r2p != null ? ext.r2p : 30) / 100));
+
+    let volCap = 0;
+    let volRatio = round1Ratio;
+    if (currentRound === 1) {
+      volRatio = round1Ratio;
+      volCap = ext.vn <= 0 ? 0 : Math.round(totalVol * round1Ratio);
+    } else {
+      // 第 2 輪起：志工最多佔本輪總獎品數與志工總人數的 r2p%（預設 30%）
+      volRatio = round2Ratio;
+      const roundTotalSlots = roundWinners.length + remainingPrizeSlots;
+      const capByVol = Math.floor(totalVol * round2Ratio);
+      const capBySlots = Math.floor(roundTotalSlots * round2Ratio);
+      volCap = round2Ratio <= 0 ? 0 : Math.min(capByVol, capBySlots);
+    }
+
     const ratioQuotaLeft = Math.max(0, volCap - wonVol);
-    // 自動計算剩餘獎項安全餘裕：扣除尚未中獎教職員工數後，最多還能分給志工的名額
-    const safeSurplusForVol = ext.sg ? Math.max(0, remainingPrizeSlots - availStaffCount) : remainingPrizeSlots;
+    // 第 1 輪啟用教職員工 100% 保底安全餘裕；第 2 輪起優先確保不超志工 30% 上限
+    const safeSurplusForVol =
+      currentRound === 1 && ext.sg
+        ? Math.max(0, remainingPrizeSlots - availStaffCount)
+        : remainingPrizeSlots;
     const effectiveVolQuota = Math.min(ratioQuotaLeft, safeSurplusForVol);
-    const staffShortfall = Math.max(0, availStaffCount - remainingPrizeSlots);
+    const staffShortfall = currentRound === 1 ? Math.max(0, availStaffCount - remainingPrizeSlots) : 0;
+
+    // 判斷是否達成「應進入下一輪」條件：
+    // 仍有剩餘獎品，且（規則開啟時：本輪教職員工全數得獎 + 志工已達上限或已無未中獎志工；規則關閉時：全員皆已於本輪得獎）
+    const hasStaffAndAllWon = totalStaff > 0 && availStaffCount === 0;
+    const volReachedCap = totalVol === 0 || availVolCount === 0 || wonVol >= volCap;
+    const allGuestsWonThisRound = guests.length > 0 && availStaffCount === 0 && availVolCount === 0;
+    const shouldPromptNextRound =
+      remainingPrizeSlots > 0 &&
+      guests.length > 0 &&
+      (ext.en ? hasStaffAndAllWon && volReachedCap : allGuestsWonThisRound);
 
     return {
+      currentRound,
       totalGuests: guests.length,
       totalStaff,
       totalVol,
@@ -103,7 +152,8 @@
       wonVol,
       availStaffCount,
       availVolCount,
-      volRatio: ratio,
+      volRatio,
+      round2Ratio,
       volCap,
       volQuotaLeft: ratioQuotaLeft,
       safeSurplusForVol,
@@ -113,31 +163,38 @@
       remainingPrizeSlots,
       bigPrizeTypes,
       bigPrizeRemainingSlots,
-      regularRemainingSlots
+      regularRemainingSlots,
+      shouldPromptNextRound
     };
   }
 
   /**
-   * 抽出指定獎品的 N 位得獎者
+   * 抽出指定獎品的 N 位得獎者（依當前輪次抽獎池）
    * @param {Object} state 目前系統狀態
    * @param {Object} prize 獎品物件
    * @param {number} count 本次預計抽出人數
    * @returns {Array<Object>} 抽出的來賓物件陣列
    */
   function drawWinnersForPrize(state, prize, count) {
-    const ext = state._ext || { en: true, sg: true, vn: 1, vd: 3, bt: 1000 };
+    const ext = {
+      en: true,
+      sg: true,
+      vn: 1,
+      vd: 3,
+      r2p: 30,
+      bt: 1000,
+      ...(state._ext || {})
+    };
+    const currentRound = getCurrentRound(state);
     const maxCount = Math.min(count, getPrizeRemaining(state, prize.id));
     if (maxCount <= 0) return [];
 
-    const wonIds = new Set((state.winners || []).map((w) => w.guestId));
+    const roundWinners = getRoundWinners(state, currentRound);
+    const wonIdsThisRound = new Set(roundWinners.map((w) => w.guestId));
     const guests = state.guests || [];
     const totalVol = guests.filter((g) => g.role === "volunteer").length;
-    let wonVolCount = guests.filter((g) => g.role === "volunteer" && wonIds.has(g.id)).length;
+    let wonVolCount = guests.filter((g) => g.role === "volunteer" && wonIdsThisRound.has(g.id)).length;
 
-    const ratio = ext.vd > 0 ? Math.min(1, Math.max(0, Number(ext.vn) / Number(ext.vd))) : 0;
-    const volCap = ext.vn <= 0 ? 0 : Math.round(totalVol * ratio);
-
-    // 預先計算剩餘獎品名額（隨本批次抽出動態遞減）
     let remainingTotalSlots = 0;
     let remainingBigSlots = 0;
     let remainingRegularSlots = 0;
@@ -151,40 +208,60 @@
       }
     });
 
+    const round1Ratio = ext.vd > 0 ? Math.min(1, Math.max(0, Number(ext.vn) / Number(ext.vd))) : 0;
+    const round2Ratio = Math.min(1, Math.max(0, Number(ext.r2p != null ? ext.r2p : 30) / 100));
+
+    let volCap = 0;
+    if (currentRound === 1) {
+      volCap = ext.vn <= 0 ? 0 : Math.round(totalVol * round1Ratio);
+    } else {
+      const roundTotalSlots = roundWinners.length + remainingTotalSlots;
+      volCap =
+        round2Ratio <= 0
+          ? 0
+          : Math.min(Math.floor(totalVol * round2Ratio), Math.floor(roundTotalSlots * round2Ratio));
+    }
+
     const isBigPrize = Number(prize.value || 0) >= Number(ext.bt || 0);
     const picked = [];
 
     for (let i = 0; i < maxCount; i++) {
-      const availStaff = guests.filter((g) => g.role === "staff" && !wonIds.has(g.id));
-      const availVol = guests.filter((g) => g.role === "volunteer" && !wonIds.has(g.id));
+      const availStaff = guests.filter((g) => g.role === "staff" && !wonIdsThisRound.has(g.id));
+      const availVol = guests.filter((g) => g.role === "volunteer" && !wonIdsThisRound.has(g.id));
       if (availStaff.length === 0 && availVol.length === 0) break;
 
       let chosen = null;
 
       if (!ext.en) {
-        // 規則關閉：完全等機率隨機
         chosen = pickRandomItem(availStaff.concat(availVol));
       } else if (isBigPrize) {
         // 大獎保護：價值 >= 門檻，只能由教職員工抽中
         if (availStaff.length > 0) {
           chosen = pickRandomItem(availStaff);
         } else {
-          // 極端情況：若所有教職員工皆已中獎，才開放補抽避免卡死
-          chosen = pickRandomItem(availVol);
+          // 若本輪教職員工已全數中獎，停抽以便觸發進入下一輪提醒
+          break;
         }
       } else {
-        // 一般獎：自動精算剩餘獎項名額，確保教職員工 100% 人人有獎 + 志工不超過比例上限
         const ratioQuotaLeft = Math.max(0, volCap - wonVolCount);
-        const safeSurplusForVol = ext.sg ? Math.max(0, remainingTotalSlots - availStaff.length) : remainingTotalSlots;
+        const safeSurplusForVol =
+          currentRound === 1 && ext.sg
+            ? Math.max(0, remainingTotalSlots - availStaff.length)
+            : remainingTotalSlots;
         const effectiveVolQuota = Math.min(ratioQuotaLeft, safeSurplusForVol);
 
         if (availStaff.length === 0) {
-          chosen = pickRandomItem(availVol);
+          // 本輪教職員工已全數得獎
+          if (effectiveVolQuota > 0 && availVol.length > 0) {
+            chosen = pickRandomItem(availVol);
+          } else {
+            // 教職員工全數得獎且志工已達本輪上限 -> 停止本批次，交由系統提醒進入下一輪
+            break;
+          }
         } else if (availVol.length === 0 || effectiveVolQuota <= 0) {
-          // 剩餘獎項扣掉未中獎教職員工已無餘裕，或志工已達上限 -> 強制抽教職員工保底
           chosen = pickRandomItem(availStaff);
-        } else {
-          // 扣除大獎必消耗的教職員工名額後，估算一般獎中教職員工與志工的自然權重
+        } else if (currentRound === 1) {
+          // 第 1 輪：自然加權穿插，保證教職員工 100% 保底 + 志工不超過 1/3 上限
           let staffWeight = Math.max(0, availStaff.length - remainingBigSlots);
           if (staffWeight === 0 && remainingRegularSlots > effectiveVolQuota) {
             staffWeight = remainingRegularSlots - effectiveVolQuota;
@@ -197,12 +274,20 @@
           } else {
             chosen = pickRandomItem(availStaff);
           }
+        } else {
+          // 第 2 輪起：維持志工最多 30%（r2p%）得獎上限與機率
+          const volProb = Math.min(round2Ratio, effectiveVolQuota / Math.max(1, remainingRegularSlots));
+          if (secureRandomFloat() < volProb) {
+            chosen = pickRandomItem(availVol);
+          } else {
+            chosen = pickRandomItem(availStaff);
+          }
         }
       }
 
       if (!chosen) break;
       picked.push(chosen);
-      wonIds.add(chosen.id);
+      wonIdsThisRound.add(chosen.id);
       if (chosen.role === "volunteer") wonVolCount += 1;
       remainingTotalSlots = Math.max(0, remainingTotalSlots - 1);
       if (isBigPrize) {
@@ -219,6 +304,8 @@
     normalizeRole,
     roleLabel,
     parseCurrency,
+    getCurrentRound,
+    getRoundWinners,
     getPrizeRemaining,
     getInternalStats,
     drawWinnersForPrize,

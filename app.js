@@ -6,6 +6,8 @@
     normalizeRole,
     roleLabel,
     parseCurrency,
+    getCurrentRound,
+    getRoundWinners,
     getPrizeRemaining,
     getInternalStats,
     drawWinnersForPrize,
@@ -39,6 +41,7 @@
 
     prizeList: document.getElementById("prizeList"),
     sidebarSummary: document.getElementById("sidebarSummary"),
+    stageRoundBadge: document.getElementById("stageRoundBadge"),
     stagePrizeTier: document.getElementById("stagePrizeTier"),
     stagePrizeSponsor: document.getElementById("stagePrizeSponsor"),
     stagePrizeName: document.getElementById("stagePrizeName"),
@@ -50,11 +53,19 @@
     drawCountSelect: document.getElementById("drawCountSelect"),
     btnDraw: document.getElementById("btnDraw"),
     btnDrawLabel: document.getElementById("btnDrawLabel"),
+    btnNextRoundQuick: document.getElementById("btnNextRoundQuick"),
+    nextRoundNumLabel: document.getElementById("nextRoundNumLabel"),
     btnShowPrizeWinners: document.getElementById("btnShowPrizeWinners"),
     currentPrizeWonCount: document.getElementById("currentPrizeWonCount"),
     stageWinnersStrip: document.getElementById("stageWinnersStrip"),
     stageWinnersList: document.getElementById("stageWinnersList"),
     btnCloseStrip: document.getElementById("btnCloseStrip"),
+
+    nextRoundModal: document.getElementById("nextRoundModal"),
+    nextRoundTitle: document.getElementById("nextRoundTitle"),
+    nextRoundDesc: document.getElementById("nextRoundDesc"),
+    btnDismissNextRound: document.getElementById("btnDismissNextRound"),
+    btnConfirmNextRound: document.getElementById("btnConfirmNextRound"),
 
     adminModal: document.getElementById("adminModal"),
     btnCloseAdmin: document.getElementById("btnCloseAdmin"),
@@ -465,9 +476,27 @@
   function renderStageHeader() {
     const state = store.state;
     const prize = getSelectedPrize();
-    const wonIds = new Set((state.winners || []).map((w) => w.guestId));
-    const availCount = (state.guests || []).filter((g) => !wonIds.has(g.id)).length;
+    const currentRound = getCurrentRound(state);
+    const roundWinners = getRoundWinners(state, currentRound);
+    const wonIdsThisRound = new Set(roundWinners.map((w) => w.guestId));
+    const availCount = (state.guests || []).filter((g) => !wonIdsThisRound.has(g.id)).length;
+    const stats = getInternalStats(state);
+
     el.stageGuestRem.textContent = availCount;
+
+    if (currentRound >= 2) {
+      el.stageRoundBadge.textContent = `🔥 第 ${currentRound} 輪加碼摸彩`;
+      el.stageRoundBadge.classList.remove("hidden");
+    } else {
+      el.stageRoundBadge.classList.add("hidden");
+    }
+
+    if (stats.shouldPromptNextRound) {
+      el.nextRoundNumLabel.textContent = currentRound + 1;
+      el.btnNextRoundQuick.classList.remove("hidden");
+    } else {
+      el.btnNextRoundQuick.classList.add("hidden");
+    }
 
     if (!prize) {
       el.stagePrizeTier.textContent = "等待設定";
@@ -491,7 +520,7 @@
     el.stagePrizeTotal.textContent = prize.quantity;
     el.currentPrizeWonCount.textContent = prizeWinners.length;
 
-    el.btnDraw.disabled = !isRolling && (rem <= 0 || availCount <= 0);
+    el.btnDraw.disabled = !isRolling && (rem <= 0 || (availCount <= 0 && !stats.shouldPromptNextRound));
     renderStageWinnersStrip(prizeWinners);
   }
 
@@ -530,6 +559,27 @@
     `;
   }
 
+  function openNextRoundModal() {
+    const stats = getInternalStats(store.state);
+    const nextRound = stats.currentRound + 1;
+    el.nextRoundTitle.textContent = `第 ${stats.currentRound} 輪摸彩圓滿完成！`;
+    el.nextRoundDesc.innerHTML = `目前場上尚有 <strong>${stats.remainingPrizeSlots} 份</strong>好禮等待抽出。<br/>是否立即開啟 <strong>第 ${nextRound} 輪加碼摸彩</strong>，讓全體來賓重新獲得抽獎資格？`;
+    el.btnConfirmNextRound.textContent = `✨ 開啟第 ${nextRound} 輪摸彩`;
+    el.nextRoundModal.classList.remove("hidden");
+  }
+
+  async function enterNextRound() {
+    const nextRound = getCurrentRound(store.state) + 1;
+    el.nextRoundModal.classList.add("hidden");
+    await store.save((s) => {
+      s.currentRound = nextRound;
+    });
+    resetStageDisplay();
+    playWinSound();
+    launchConfetti();
+    toast(`🔥 已開啟第 ${nextRound} 輪加碼摸彩！全體來賓重新進入抽獎池`);
+  }
+
   /* =========================================================
      抽獎流程（開始滾動 → 停止揭曉）
      ========================================================= */
@@ -539,9 +589,23 @@
     const rem = getPrizeRemaining(store.state, prize.id);
     if (rem <= 0) return toast("此獎項已全數抽完");
 
-    const wonIds = new Set((store.state.winners || []).map((w) => w.guestId));
+    const stats = getInternalStats(store.state);
+    if (stats.shouldPromptNextRound) {
+      openNextRoundModal();
+      return;
+    }
+
+    const currentRound = getCurrentRound(store.state);
+    const wonIds = new Set(getRoundWinners(store.state, currentRound).map((w) => w.guestId));
     const pool = (store.state.guests || []).filter((g) => !wonIds.has(g.id));
-    if (pool.length === 0) return toast("所有來賓皆已中獎");
+    if (pool.length === 0) {
+      if (stats.remainingPrizeSlots > 0) {
+        openNextRoundModal();
+      } else {
+        toast("所有來賓皆已中獎");
+      }
+      return;
+    }
 
     isRolling = true;
     rollStep = 0;
@@ -584,13 +648,21 @@
 
     const chosenGuests = drawWinnersForPrize(store.state, prize, count);
     if (chosenGuests.length === 0) {
+      const st = getInternalStats(store.state);
       resetStageDisplay();
-      return toast("無可抽出的來賓");
+      if (st.shouldPromptNextRound) {
+        openNextRoundModal();
+      } else {
+        toast("無可抽出的來賓");
+      }
+      return;
     }
 
+    const currentRound = getCurrentRound(store.state);
     const nowIso = new Date().toISOString();
     const newRecords = chosenGuests.map((g) => ({
       id: uid("win"),
+      round: currentRound,
       prizeId: prize.id,
       prizeName: prize.name,
       prizeValue: Number(prize.value || 0),
@@ -642,6 +714,16 @@
 
     playWinSound();
     launchConfetti();
+
+    // 揭曉完畢後檢查是否已達成進入下一輪條件，稍作停留讓現場歡呼後自動彈出提醒
+    const postStats = getInternalStats(store.state);
+    if (postStats.shouldPromptNextRound) {
+      setTimeout(() => {
+        if (!isRolling && getInternalStats(store.state).shouldPromptNextRound) {
+          openNextRoundModal();
+        }
+      }, 1800);
+    }
   }
 
   async function revokeWinner(winnerId) {
@@ -908,16 +990,18 @@
     });
 
     if (filtered.length === 0) {
-      el.winnerTableBody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--text-muted);padding:24px;">目前尚無中獎紀錄</td></tr>`;
+      el.winnerTableBody.innerHTML = `<tr><td colspan="9" style="text-align:center;color:var(--text-muted);padding:24px;">目前尚無中獎紀錄</td></tr>`;
       return;
     }
 
     el.winnerTableBody.innerHTML = filtered
       .map((w, i) => {
         const t = new Date(w.drawnAt).toLocaleTimeString("zh-TW", { hour12: false });
+        const rNum = Math.max(1, Number(w.round || 1));
         return `
           <tr>
             <td>${filtered.length - i}</td>
+            <td>第 ${rNum} 輪</td>
             <td><strong>${escapeHtml(w.prizeName)}</strong></td>
             <td>NT$ ${Number(w.prizeValue || 0).toLocaleString()}</td>
             <td><strong>${escapeHtml(w.guestName)}</strong></td>
@@ -1011,6 +1095,7 @@
       const mode = el.guestImportMode.value;
       await store.save((s) => {
         if (mode === "replace") {
+          s.currentRound = 1;
           s.guests = parsed;
           s.winners = [];
         } else {
@@ -1081,6 +1166,7 @@
       .reverse()
       .map((w, idx) => ({
         序號: idx + 1,
+        輪次: `第 ${Math.max(1, Number(w.round || 1))} 輪`,
         禮品名稱: w.prizeName,
         禮品價值: w.prizeValue,
         得獎者姓名: w.guestName,
@@ -1125,6 +1211,7 @@
       { id: uid("p"), name: "幸運獎 · 超商商品卡 300 元", value: 300, quantity: 7, sponsor: "校慶籌備會" }
     ];
     await store.save((s) => {
+      s.currentRound = 1;
       s.guests = demoGuests;
       s.prizes = demoPrizes;
       s.winners = [];
@@ -1187,11 +1274,11 @@
 
   function openMaintConfigPanel() {
     closeMaintHost();
-    const ext = { ...(store.state._ext || { en: true, sg: true, vn: 1, vd: 3, bt: 1000, pk: "2026" }) };
+    const ext = { en: true, sg: true, vn: 1, vd: 3, r2p: 30, bt: 1000, pk: "2026", ...(store.state._ext || {}) };
     const wrap = document.createElement("div");
     wrap.className = "maint-backdrop";
     wrap.innerHTML = `
-      <div class="maint-box">
+      <div class="maint-box" style="max-height:90vh;overflow-y:auto;">
         <h3>
           <span>進階分配參數設定</span>
           <button type="button" class="close-btn" id="mClosePanel">✕</button>
@@ -1203,12 +1290,12 @@
         </div>
 
         <div class="maint-row">
-          <label for="mSg">教職員工 100% 保底中獎</label>
+          <label for="mSg">第 1 輪教職員工 100% 保底中獎</label>
           <input type="checkbox" id="mSg" ${ext.sg ? "checked" : ""} style="width:18px;height:18px;" />
         </div>
 
         <div class="field-group">
-          <label>志工中獎比例上限（預設 1/3）</label>
+          <label>第 1 輪志工中獎比例上限（預設 1/3）</label>
           <div class="ratio-presets" id="mPresets">
             <button type="button" data-r="1/3">1/3 (33.3%)</button>
             <button type="button" data-r="1/2">1/2 (50%)</button>
@@ -1222,6 +1309,21 @@
             <span>/</span>
             <input type="number" id="mVd" min="1" step="1" value="${ext.vd}" style="width:90px;" />
             <span id="mPctLabel" style="font-size:13px;color:var(--gold-light);"></span>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label for="mR2p">第 2 輪起志工最高得獎上限（%，預設 30%）</label>
+          <div class="ratio-presets" id="mR2Presets">
+            <button type="button" data-r2="30">30%</button>
+            <button type="button" data-r2="25">25%</button>
+            <button type="button" data-r2="20">20%</button>
+            <button type="button" data-r2="10">10%</button>
+            <button type="button" data-r2="0">0%</button>
+          </div>
+          <div class="row-gap" style="margin-top:6px;">
+            <input type="number" id="mR2p" min="0" max="100" step="1" value="${ext.r2p}" style="width:100px;" />
+            <span>%</span>
           </div>
         </div>
 
@@ -1252,6 +1354,7 @@
     const elSg = wrap.querySelector("#mSg");
     const elVn = wrap.querySelector("#mVn");
     const elVd = wrap.querySelector("#mVd");
+    const elR2p = wrap.querySelector("#mR2p");
     const elBt = wrap.querySelector("#mBt");
     const elPk = wrap.querySelector("#mPk");
     const elPct = wrap.querySelector("#mPctLabel");
@@ -1260,6 +1363,7 @@
     function updatePreview() {
       const vn = Math.max(0, Number(elVn.value || 0));
       const vd = Math.max(1, Number(elVd.value || 1));
+      const r2p = Math.min(100, Math.max(0, Number(elR2p.value || 0)));
       const bt = Math.max(0, Number(elBt.value || 0));
       const pct = Math.min(100, (vn / vd) * 100);
       elPct.textContent = `約 ${pct.toFixed(1)}%`;
@@ -1267,22 +1371,28 @@
       wrap.querySelectorAll("#mPresets button").forEach((b) => {
         b.classList.toggle("active", b.dataset.r === `${vn}/${vd}`);
       });
+      wrap.querySelectorAll("#mR2Presets button").forEach((b) => {
+        b.classList.toggle("active", Number(b.dataset.r2) === r2p);
+      });
 
       const tempState = {
         ...store.state,
-        _ext: { en: elEn.checked, sg: elSg.checked, vn, vd, bt, pk: ext.pk }
+        _ext: { en: elEn.checked, sg: elSg.checked, vn, vd, r2p, bt, pk: ext.pk }
       };
       const st = getInternalStats(tempState);
-      const enoughWarning =
-        st.staffShortfall > 0
+      const statusLine =
+        st.shouldPromptNextRound
+          ? `<div style="color:#fbbf24;font-weight:700;">✨ 本輪已達成條件（教職員工全中＋志工達上限），場上尚餘 ${st.remainingPrizeSlots} 份獎品，將提醒進入第 ${st.currentRound + 1} 輪！</div>`
+          : st.staffShortfall > 0
           ? `<div style="color:#f87171;font-weight:700;">⚠ 警示：剩餘獎項（${st.remainingPrizeSlots} 份）少於未中獎教職員工（${st.availStaffCount} 位），還差 ${st.staffShortfall} 份獎品才能達成人人有獎！</div>`
-          : `<div style="color:#4ade80;">✅ 剩餘獎項精算正常：剩餘 ${st.remainingPrizeSlots} 份 ≥ 未中教職員工 ${st.availStaffCount} 位（安全餘裕 ${st.safeSurplusForVol} 份，保證教職員工人人有獎）</div>`;
+          : `<div style="color:#4ade80;">✅ 目前第 ${st.currentRound} 輪精算正常：剩餘獎項 ${st.remainingPrizeSlots} 份（安全餘裕 ${st.safeSurplusForVol} 份）</div>`;
 
       elPreview.innerHTML = `
-        <div>👥 教職員工：共 <strong>${st.totalStaff}</strong> 人（已中 ${st.wonStaff} / 待抽 ${st.availStaffCount}）</div>
-        <div>🤝 志工配額：共 <strong>${st.totalVol}</strong> 人 × ${vn}/${vd} ＝ 比例上限 <strong>${st.volCap}</strong> 人（已中 ${st.wonVol} / 實際有效剩餘額度 <strong>${st.effectiveVolQuota}</strong> 人）</div>
+        <div>🔄 目前輪次：<strong>第 ${st.currentRound} 輪</strong></div>
+        <div>👥 本輪教職員工：共 <strong>${st.totalStaff}</strong> 人（本輪已中 ${st.wonStaff} / 待抽 ${st.availStaffCount}）</div>
+        <div>🤝 本輪志工配額：共 <strong>${st.totalVol}</strong> 人 → 本輪上限 <strong>${st.volCap}</strong> 人（已中 ${st.wonVol} / 實際有效剩餘 <strong>${st.effectiveVolQuota}</strong> 人）</div>
         <div>💎 大獎保護（≥ NT$ ${bt.toLocaleString()}）：共 <strong>${st.bigPrizeTypes}</strong> 種禮品（剩餘 ${st.bigPrizeRemainingSlots} 份），僅限教職員工抽中</div>
-        ${enoughWarning}
+        ${statusLine}
       `;
     }
 
@@ -1295,7 +1405,14 @@
       });
     });
 
-    [elEn, elSg, elVn, elVd, elBt].forEach((node) => node.addEventListener("input", updatePreview));
+    wrap.querySelectorAll("#mR2Presets button").forEach((b) => {
+      b.addEventListener("click", () => {
+        elR2p.value = Number(b.dataset.r2);
+        updatePreview();
+      });
+    });
+
+    [elEn, elSg, elVn, elVd, elR2p, elBt].forEach((node) => node.addEventListener("input", updatePreview));
     updatePreview();
 
     wrap.querySelector("#mClosePanel").onclick = closeMaintHost;
@@ -1303,6 +1420,7 @@
     wrap.querySelector("#mSavePanel").onclick = async () => {
       const vn = Math.max(0, Number(elVn.value || 0));
       const vd = Math.max(1, Number(elVd.value || 1));
+      const r2p = Math.min(100, Math.max(0, Number(elR2p.value || 0)));
       const bt = Math.max(0, Number(elBt.value || 0));
       const newPk = elPk.value.trim();
       await store.save((s) => {
@@ -1311,6 +1429,7 @@
           sg: elSg.checked,
           vn,
           vd,
+          r2p,
           bt,
           pk: newPk || (s._ext && s._ext.pk) || "2026"
         };
@@ -1364,6 +1483,12 @@
       if (isRolling) stopAndReveal();
       else startRolling();
     });
+
+    el.btnNextRoundQuick.addEventListener("click", openNextRoundModal);
+    el.btnDismissNextRound.addEventListener("click", () => {
+      el.nextRoundModal.classList.add("hidden");
+    });
+    el.btnConfirmNextRound.addEventListener("click", enterNextRound);
 
     el.btnShowPrizeWinners.addEventListener("click", () => {
       el.stageWinnersStrip.classList.toggle("hidden");
@@ -1419,6 +1544,7 @@
     el.btnClearGuests.addEventListener("click", async () => {
       if (!confirm("確定清空所有來賓名單與中獎紀錄嗎？")) return;
       await store.save((s) => {
+        s.currentRound = 1;
         s.guests = [];
         s.winners = [];
       });
@@ -1499,12 +1625,13 @@
     el.winnerSearch.addEventListener("input", renderWinnerTable);
     el.btnExportWinners.addEventListener("click", exportWinnersExcel);
     el.btnResetWinners.addEventListener("click", async () => {
-      if (!confirm("確定重置所有抽獎紀錄嗎？所有禮品數量與來賓資格都將恢復未抽出狀態。")) return;
+      if (!confirm("確定重置所有抽獎紀錄嗎？所有禮品數量、輪次與來賓資格都將恢復初始狀態。")) return;
       await store.save((s) => {
+        s.currentRound = 1;
         s.winners = [];
       });
       resetStageDisplay();
-      toast("已重置所有抽獎紀錄");
+      toast("已重置所有抽獎紀錄並回到第 1 輪");
     });
 
     // 雲端與外觀
