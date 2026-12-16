@@ -1,0 +1,1305 @@
+/**
+ * 校慶晚宴摸彩系統 - 主控與大螢幕互動邏輯
+ */
+(function () {
+  const {
+    normalizeRole,
+    roleLabel,
+    parseCurrency,
+    getPrizeRemaining,
+    getInternalStats,
+    drawWinnersForPrize,
+    pickRandomItem
+  } = window.RaffleEngine;
+
+  // 從網址參數讀取活動代碼（支援 ?event=xxx 多台同步）
+  const urlParams = new URLSearchParams(window.location.search);
+  const initialEventId = urlParams.get("event") || window.DEFAULT_EVENT_ID || "anniversary-banquet-2026";
+  const store = new window.RaffleStore(initialEventId);
+
+  let selectedPrizeId = null;
+  let isRolling = false;
+  let rollTimer = null;
+  let audioCtx = null;
+
+  // DOM 參照
+  const el = {
+    displayTitle: document.getElementById("displayTitle"),
+    displaySubtitle: document.getElementById("displaySubtitle"),
+    syncBadge: document.getElementById("syncBadge"),
+    mainLayout: document.getElementById("mainLayout"),
+    btnToggleSidebar: document.getElementById("btnToggleSidebar"),
+    btnSound: document.getElementById("btnSound"),
+    btnFullscreen: document.getElementById("btnFullscreen"),
+    btnOpenAdmin: document.getElementById("btnOpenAdmin"),
+
+    prizeList: document.getElementById("prizeList"),
+    sidebarSummary: document.getElementById("sidebarSummary"),
+    stagePrizeTier: document.getElementById("stagePrizeTier"),
+    stagePrizeSponsor: document.getElementById("stagePrizeSponsor"),
+    stagePrizeName: document.getElementById("stagePrizeName"),
+    stagePrizeRem: document.getElementById("stagePrizeRem"),
+    stagePrizeTotal: document.getElementById("stagePrizeTotal"),
+    stageGuestRem: document.getElementById("stageGuestRem"),
+    drawDisplay: document.getElementById("drawDisplay"),
+    drawCountSelect: document.getElementById("drawCountSelect"),
+    btnDraw: document.getElementById("btnDraw"),
+    btnDrawLabel: document.getElementById("btnDrawLabel"),
+    btnShowPrizeWinners: document.getElementById("btnShowPrizeWinners"),
+    currentPrizeWonCount: document.getElementById("currentPrizeWonCount"),
+    stageWinnersStrip: document.getElementById("stageWinnersStrip"),
+    stageWinnersList: document.getElementById("stageWinnersList"),
+    btnCloseStrip: document.getElementById("btnCloseStrip"),
+
+    adminModal: document.getElementById("adminModal"),
+    btnCloseAdmin: document.getElementById("btnCloseAdmin"),
+    sysVersionLabel: document.getElementById("sysVersionLabel"),
+    sysMaintHost: document.getElementById("sysMaintHost"),
+
+    // 來賓分頁
+    inputImportGuests: document.getElementById("inputImportGuests"),
+    guestImportMode: document.getElementById("guestImportMode"),
+    btnDownloadGuestTpl: document.getElementById("btnDownloadGuestTpl"),
+    btnLoadDemoData: document.getElementById("btnLoadDemoData"),
+    guestSearch: document.getElementById("guestSearch"),
+    guestRoleFilter: document.getElementById("guestRoleFilter"),
+    btnClearGuests: document.getElementById("btnClearGuests"),
+    formAddGuest: document.getElementById("formAddGuest"),
+    newGuestName: document.getElementById("newGuestName"),
+    newGuestRole: document.getElementById("newGuestRole"),
+    newGuestUnit: document.getElementById("newGuestUnit"),
+    guestSummaryBar: document.getElementById("guestSummaryBar"),
+    guestTableBody: document.getElementById("guestTableBody"),
+
+    // 禮品分頁
+    inputImportPrizes: document.getElementById("inputImportPrizes"),
+    prizeImportMode: document.getElementById("prizeImportMode"),
+    btnDownloadPrizeTpl: document.getElementById("btnDownloadPrizeTpl"),
+    btnClearPrizes: document.getElementById("btnClearPrizes"),
+    formAddPrize: document.getElementById("formAddPrize"),
+    newPrizeName: document.getElementById("newPrizeName"),
+    newPrizeValue: document.getElementById("newPrizeValue"),
+    newPrizeQty: document.getElementById("newPrizeQty"),
+    newPrizeSponsor: document.getElementById("newPrizeSponsor"),
+    prizeSummaryBar: document.getElementById("prizeSummaryBar"),
+    prizeTableBody: document.getElementById("prizeTableBody"),
+
+    // 中獎紀錄分頁
+    btnExportWinners: document.getElementById("btnExportWinners"),
+    winnerSearch: document.getElementById("winnerSearch"),
+    btnResetWinners: document.getElementById("btnResetWinners"),
+    winnerSummaryBar: document.getElementById("winnerSummaryBar"),
+    winnerTableBody: document.getElementById("winnerTableBody"),
+
+    // 雲端與外觀分頁
+    inputEventTitle: document.getElementById("inputEventTitle"),
+    inputEventSubtitle: document.getElementById("inputEventSubtitle"),
+    btnSaveAppearance: document.getElementById("btnSaveAppearance"),
+    inputEventId: document.getElementById("inputEventId"),
+    btnCopyShareUrl: document.getElementById("btnCopyShareUrl"),
+    inputFbJson: document.getElementById("inputFbJson"),
+    btnSaveFirebase: document.getElementById("btnSaveFirebase"),
+    btnClearFirebase: document.getElementById("btnClearFirebase"),
+
+    toastContainer: document.getElementById("toastContainer"),
+    confettiCanvas: document.getElementById("confettiCanvas")
+  };
+
+  function uid(prefix) {
+    return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  }
+
+  function escapeHtml(str) {
+    return String(str == null ? "" : str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function toast(msg) {
+    const div = document.createElement("div");
+    div.className = "toast";
+    div.textContent = msg;
+    el.toastContainer.appendChild(div);
+    setTimeout(() => {
+      div.style.opacity = "0";
+      div.style.transition = "opacity 0.25s";
+      setTimeout(() => div.remove(), 260);
+    }, 2600);
+  }
+
+  /* =========================================================
+     音效合成（Web Audio API，免外部音檔）
+     ========================================================= */
+  function ensureAudio() {
+    if (!store.state.soundEnabled) return null;
+    if (!audioCtx) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (Ctx) audioCtx = new Ctx();
+    }
+    if (audioCtx && audioCtx.state === "suspended") {
+      audioCtx.resume().catch(() => {});
+    }
+    return audioCtx;
+  }
+
+  function playTickSound() {
+    const ctx = ensureAudio();
+    if (!ctx) return;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(520 + Math.random() * 140, ctx.currentTime);
+    gain.gain.setValueAtTime(0.06, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.045);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.05);
+  }
+
+  function playWinSound() {
+    const ctx = ensureAudio();
+    if (!ctx) return;
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      const t = ctx.currentTime + i * 0.09;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.14, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.58);
+    });
+  }
+
+  /* =========================================================
+     金色紙花彩帶特效
+     ========================================================= */
+  let confettiParticles = [];
+  let confettiAnimId = null;
+
+  function launchConfetti() {
+    const canvas = el.confettiCanvas;
+    const ctx = canvas.getContext("2d");
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+    const colors = ["#fff3c4", "#f4c869", "#d99b26", "#f87171", "#fde047", "#ffffff"];
+
+    confettiParticles = Array.from({ length: 130 }, () => ({
+      x: canvas.width * (0.25 + Math.random() * 0.5),
+      y: canvas.height * 0.42,
+      vx: (Math.random() - 0.5) * 16,
+      vy: -6 - Math.random() * 12,
+      size: 6 + Math.random() * 7,
+      color: colors[Math.floor(Math.random() * colors.length)],
+      rot: Math.random() * Math.PI * 2,
+      vrot: (Math.random() - 0.5) * 0.25,
+      alpha: 1
+    }));
+
+    if (confettiAnimId) cancelAnimationFrame(confettiAnimId);
+
+    function frame() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      let alive = false;
+      confettiParticles.forEach((p) => {
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += 0.32;
+        p.vx *= 0.99;
+        p.rot += p.vrot;
+        p.alpha -= 0.008;
+        if (p.alpha > 0 && p.y < canvas.height + 30) {
+          alive = true;
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, p.alpha);
+          ctx.translate(p.x, p.y);
+          ctx.rotate(p.rot);
+          ctx.fillStyle = p.color;
+          ctx.fillRect(-p.size / 2, -p.size / 3, p.size, p.size * 0.6);
+          ctx.restore();
+        }
+      });
+      if (alive) {
+        confettiAnimId = requestAnimationFrame(frame);
+      } else {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        confettiAnimId = null;
+      }
+    }
+    frame();
+  }
+
+  /* =========================================================
+     畫面渲染
+     ========================================================= */
+  function getSelectedPrize() {
+    const prizes = store.state.prizes || [];
+    if (prizes.length === 0) return null;
+    let found = prizes.find((p) => p.id === selectedPrizeId);
+    if (!found) {
+      found = prizes.find((p) => getPrizeRemaining(store.state, p.id) > 0) || prizes[0];
+      selectedPrizeId = found.id;
+    }
+    return found;
+  }
+
+  function renderAll() {
+    const state = store.state;
+    document.body.dataset.theme = state.theme || "obsidian-gold";
+    el.displayTitle.textContent = state.eventTitle || "校慶晚宴摸彩盛典";
+    el.displaySubtitle.textContent = state.eventSubtitle || "ANNIVERSARY GALA LUCKY DRAW";
+    document.title = state.eventTitle || "校慶晚宴摸彩盛典";
+
+    el.btnSound.textContent = state.soundEnabled ? "🔊 音效開" : "🔇 音效關";
+    if (store.mode === "firebase") {
+      el.syncBadge.className = "sync-badge firebase";
+      el.syncBadge.textContent = "● 雲端即時同步";
+    } else {
+      el.syncBadge.className = "sync-badge local";
+      el.syncBadge.textContent = "● 本機高速模式";
+    }
+
+    renderSidebarPrizes();
+    renderStageHeader();
+    if (!el.adminModal.classList.contains("hidden")) {
+      renderAdminTables();
+    }
+  }
+
+  function renderSidebarPrizes() {
+    const prizes = store.state.prizes || [];
+    const current = getSelectedPrize();
+    el.sidebarSummary.textContent = `${prizes.length} 項`;
+
+    if (prizes.length === 0) {
+      el.prizeList.innerHTML = `<div style="padding:18px 8px; color:var(--text-muted); font-size:13px; line-height:1.6;">尚未建立禮品清單。<br/>請點選右上角「⚙️ 活動管理」匯入 Excel 或載入範例資料。</div>`;
+      return;
+    }
+
+    el.prizeList.innerHTML = prizes
+      .map((p) => {
+        const rem = getPrizeRemaining(store.state, p.id);
+        const isActive = current && current.id === p.id;
+        const exhausted = rem <= 0;
+        return `
+          <div class="prize-card ${isActive ? "active" : ""} ${exhausted ? "exhausted" : ""}" data-prize-id="${escapeHtml(p.id)}">
+            <div class="prize-card-top">
+              <div class="prize-card-name">${escapeHtml(p.name)}</div>
+              <span class="prize-card-qty">${rem} / ${p.quantity}</span>
+            </div>
+            <div class="prize-card-sub">
+              <span>${p.sponsor ? escapeHtml(p.sponsor) : "晚宴好禮"}</span>
+              <span>${p.value > 0 ? `$${Number(p.value).toLocaleString()}` : ""}</span>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    el.prizeList.querySelectorAll(".prize-card").forEach((card) => {
+      card.addEventListener("click", () => {
+        if (isRolling) return;
+        selectedPrizeId = card.dataset.prizeId;
+        renderSidebarPrizes();
+        renderStageHeader();
+        resetStageDisplay();
+      });
+    });
+  }
+
+  function renderStageHeader() {
+    const state = store.state;
+    const prize = getSelectedPrize();
+    const wonIds = new Set((state.winners || []).map((w) => w.guestId));
+    const availCount = (state.guests || []).filter((g) => !wonIds.has(g.id)).length;
+    el.stageGuestRem.textContent = availCount;
+
+    if (!prize) {
+      el.stagePrizeTier.textContent = "等待設定";
+      el.stagePrizeSponsor.textContent = "";
+      el.stagePrizeName.textContent = "請先由右上角「活動管理」匯入名單與禮品";
+      el.stagePrizeRem.textContent = "0";
+      el.stagePrizeTotal.textContent = "0";
+      el.currentPrizeWonCount.textContent = "0";
+      el.btnDraw.disabled = true;
+      renderStageWinnersStrip([]);
+      return;
+    }
+
+    const rem = getPrizeRemaining(state, prize.id);
+    const prizeWinners = (state.winners || []).filter((w) => w.prizeId === prize.id);
+
+    el.stagePrizeTier.textContent = prize.sponsor || "校慶晚宴精選好禮";
+    el.stagePrizeSponsor.textContent = prize.value > 0 ? `市價 NT$ ${Number(prize.value).toLocaleString()}` : "";
+    el.stagePrizeName.textContent = prize.name;
+    el.stagePrizeRem.textContent = rem;
+    el.stagePrizeTotal.textContent = prize.quantity;
+    el.currentPrizeWonCount.textContent = prizeWinners.length;
+
+    el.btnDraw.disabled = !isRolling && (rem <= 0 || availCount <= 0);
+    renderStageWinnersStrip(prizeWinners);
+  }
+
+  function renderStageWinnersStrip(prizeWinners) {
+    if (!prizeWinners || prizeWinners.length === 0) {
+      el.stageWinnersList.innerHTML = `<span style="color:var(--text-muted); font-size:13px;">本獎項尚未抽出得主</span>`;
+      return;
+    }
+    el.stageWinnersList.innerHTML = prizeWinners
+      .map(
+        (w) => `
+        <span class="winner-chip">
+          <strong>${escapeHtml(w.guestName)}</strong>
+          <small style="opacity:.75">${escapeHtml(w.guestUnit || roleLabel(w.guestRole))}</small>
+          <button data-revoke-id="${escapeHtml(w.id)}" title="取消資格並補抽">✕</button>
+        </span>
+      `
+      )
+      .join("");
+
+    el.stageWinnersList.querySelectorAll("[data-revoke-id]").forEach((btn) => {
+      btn.addEventListener("click", () => revokeWinner(btn.dataset.revokeId));
+    });
+  }
+
+  function resetStageDisplay() {
+    const prize = getSelectedPrize();
+    const rem = prize ? getPrizeRemaining(store.state, prize.id) : 0;
+    el.drawDisplay.className = "draw-display idle";
+    el.drawDisplay.innerHTML = `
+      <div class="idle-prompt">
+        <div class="idle-icon">${rem > 0 ? "🏆" : "✅"}</div>
+        <div class="idle-text">${rem > 0 ? "準備就緒，點擊「開始摸彩」或按空白鍵啟動" : "本獎項已全數抽出完畢，請選擇下一個獎項"}</div>
+      </div>
+    `;
+  }
+
+  /* =========================================================
+     抽獎流程（開始滾動 → 停止揭曉）
+     ========================================================= */
+  function startRolling() {
+    const prize = getSelectedPrize();
+    if (!prize) return toast("請先匯入禮品清單");
+    const rem = getPrizeRemaining(store.state, prize.id);
+    if (rem <= 0) return toast("此獎項已全數抽完");
+
+    const wonIds = new Set((store.state.winners || []).map((w) => w.guestId));
+    const pool = (store.state.guests || []).filter((g) => !wonIds.has(g.id));
+    if (pool.length === 0) return toast("所有來賓皆已中獎");
+
+    isRolling = true;
+    el.btnDrawLabel.textContent = "停止揭曉";
+    el.drawDisplay.className = "draw-display rolling";
+
+    const renderFlash = () => {
+      const sample = pickRandomItem(pool);
+      if (!sample) return;
+      el.drawDisplay.innerHTML = `
+        <div class="single-spotlight">
+          <div class="spotlight-badge">抽獎進行中...</div>
+          <div class="spotlight-name">${escapeHtml(sample.name)}</div>
+          <div class="spotlight-unit">${escapeHtml(sample.unit || roleLabel(sample.role))}</div>
+        </div>
+      `;
+      playTickSound();
+    };
+
+    renderFlash();
+    rollTimer = setInterval(renderFlash, 65);
+  }
+
+  async function stopAndReveal() {
+    if (!isRolling) return;
+    clearInterval(rollTimer);
+    rollTimer = null;
+    isRolling = false;
+    el.btnDrawLabel.textContent = "開始摸彩";
+
+    const prize = getSelectedPrize();
+    if (!prize) return;
+
+    const rem = getPrizeRemaining(store.state, prize.id);
+    const selectVal = el.drawCountSelect.value;
+    const count = selectVal === "all" ? rem : Math.min(rem, Math.max(1, parseInt(selectVal, 10) || 1));
+
+    const chosenGuests = drawWinnersForPrize(store.state, prize, count);
+    if (chosenGuests.length === 0) {
+      resetStageDisplay();
+      return toast("無可抽出的來賓");
+    }
+
+    const nowIso = new Date().toISOString();
+    const newRecords = chosenGuests.map((g) => ({
+      id: uid("win"),
+      prizeId: prize.id,
+      prizeName: prize.name,
+      prizeValue: Number(prize.value || 0),
+      guestId: g.id,
+      guestName: g.name,
+      guestRole: g.role,
+      guestUnit: g.unit || "",
+      drawnAt: nowIso
+    }));
+
+    await store.save((s) => {
+      s.winners.unshift(...newRecords);
+    });
+
+    // 揭曉畫面
+    el.drawDisplay.className = "draw-display revealed";
+    if (chosenGuests.length === 1) {
+      const g = chosenGuests[0];
+      el.drawDisplay.innerHTML = `
+        <div class="single-spotlight">
+          <div class="spotlight-badge">🎉 恭喜中獎 🎉</div>
+          <div class="spotlight-name">${escapeHtml(g.name)}</div>
+          <div class="spotlight-unit">${escapeHtml(g.unit ? `${g.unit} · ${roleLabel(g.role)}` : roleLabel(g.role))}</div>
+        </div>
+      `;
+    } else {
+      el.drawDisplay.innerHTML = `
+        <div class="multi-winner-grid">
+          ${chosenGuests
+            .map(
+              (g, idx) => `
+              <div class="winner-tile" style="animation-delay:${idx * 0.06}s">
+                <div class="winner-tile-name">${escapeHtml(g.name)}</div>
+                <div class="winner-tile-sub">${escapeHtml(g.unit || roleLabel(g.role))}</div>
+              </div>
+            `
+            )
+            .join("")}
+        </div>
+      `;
+    }
+
+    playWinSound();
+    launchConfetti();
+  }
+
+  async function revokeWinner(winnerId) {
+    const target = (store.state.winners || []).find((w) => w.id === winnerId);
+    if (!target) return;
+    if (!confirm(`確定取消「${target.guestName}」的「${target.prizeName}」中獎資格嗎？\n（取消後該名額會釋放回本獎項，且該來賓可重新參與抽獎）`)) {
+      return;
+    }
+    await store.save((s) => {
+      s.winners = s.winners.filter((w) => w.id !== winnerId);
+    });
+    toast(`已釋放 ${target.guestName} 的中獎名額`);
+  }
+
+  /* =========================================================
+     管理後台表格渲染
+     ========================================================= */
+  function renderAdminTables() {
+    renderGuestTable();
+    renderPrizeTable();
+    renderWinnerTable();
+    renderSettingsPane();
+  }
+
+  function renderGuestTable() {
+    const state = store.state;
+    const wonMap = new Map((state.winners || []).map((w) => [w.guestId, w]));
+    const kw = (el.guestSearch.value || "").trim().toLowerCase();
+    const roleFilter = el.guestRoleFilter.value;
+
+    const totalStaff = state.guests.filter((g) => g.role === "staff").length;
+    const totalVol = state.guests.filter((g) => g.role === "volunteer").length;
+    el.guestSummaryBar.textContent = `共 ${state.guests.length} 位來賓（教職員工 ${totalStaff} 位、志工 ${totalVol} 位）`;
+
+    const filtered = state.guests.filter((g) => {
+      if (roleFilter !== "all" && g.role !== roleFilter) return false;
+      if (kw && !`${g.name} ${g.unit || ""}`.toLowerCase().includes(kw)) return false;
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      el.guestTableBody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:24px;">目前無符合條件的來賓資料</td></tr>`;
+      return;
+    }
+
+    el.guestTableBody.innerHTML = filtered
+      .map((g, i) => {
+        const win = wonMap.get(g.id);
+        return `
+          <tr>
+            <td>${i + 1}</td>
+            <td><strong>${escapeHtml(g.name)}</strong></td>
+            <td><span class="role-pill ${g.role}">${roleLabel(g.role)}</span></td>
+            <td>${escapeHtml(g.unit || "-")}</td>
+            <td>${win ? `<span class="status-won">已中獎（${escapeHtml(win.prizeName)}）</span>` : `<span class="status-wait">尚未中獎</span>`}</td>
+            <td>
+              <button class="table-action-btn del" data-del-guest="${escapeHtml(g.id)}">刪除</button>
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    el.guestTableBody.querySelectorAll("[data-del-guest]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const id = btn.dataset.delGuest;
+        await store.save((s) => {
+          s.guests = s.guests.filter((g) => g.id !== id);
+          s.winners = s.winners.filter((w) => w.guestId !== id);
+        });
+      });
+    });
+  }
+
+  function renderPrizeTable() {
+    const state = store.state;
+    const totalQty = state.prizes.reduce((sum, p) => sum + Number(p.quantity || 0), 0);
+    el.prizeSummaryBar.textContent = `共 ${state.prizes.length} 種禮品，合計 ${totalQty} 份`;
+
+    if (state.prizes.length === 0) {
+      el.prizeTableBody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:24px;">尚未建立禮品清單</td></tr>`;
+      return;
+    }
+
+    el.prizeTableBody.innerHTML = state.prizes
+      .map((p, idx) => {
+        const rem = getPrizeRemaining(state, p.id);
+        return `
+          <tr>
+            <td>${idx + 1}</td>
+            <td><strong>${escapeHtml(p.name)}</strong></td>
+            <td>NT$ ${Number(p.value || 0).toLocaleString()}</td>
+            <td>${rem} / ${p.quantity}</td>
+            <td>${escapeHtml(p.sponsor || "-")}</td>
+            <td>
+              <button class="table-action-btn" data-move-prize="${idx}" data-dir="-1" title="上移">↑</button>
+              <button class="table-action-btn" data-move-prize="${idx}" data-dir="1" title="下移">↓</button>
+              <button class="table-action-btn del" data-del-prize="${escapeHtml(p.id)}">刪除</button>
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    el.prizeTableBody.querySelectorAll("[data-move-prize]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const idx = Number(btn.dataset.movePrize);
+        const dir = Number(btn.dataset.dir);
+        const target = idx + dir;
+        if (target < 0 || target >= store.state.prizes.length) return;
+        await store.save((s) => {
+          const arr = s.prizes;
+          [arr[idx], arr[target]] = [arr[target], arr[idx]];
+        });
+      });
+    });
+
+    el.prizeTableBody.querySelectorAll("[data-del-prize]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const id = btn.dataset.delPrize;
+        await store.save((s) => {
+          s.prizes = s.prizes.filter((p) => p.id !== id);
+        });
+      });
+    });
+  }
+
+  function renderWinnerTable() {
+    const state = store.state;
+    const kw = (el.winnerSearch.value || "").trim().toLowerCase();
+    el.winnerSummaryBar.textContent = `目前已抽出 ${state.winners.length} 位得獎者`;
+
+    const filtered = state.winners.filter((w) => {
+      if (!kw) return true;
+      return `${w.guestName} ${w.prizeName} ${w.guestUnit || ""}`.toLowerCase().includes(kw);
+    });
+
+    if (filtered.length === 0) {
+      el.winnerTableBody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--text-muted);padding:24px;">目前尚無中獎紀錄</td></tr>`;
+      return;
+    }
+
+    el.winnerTableBody.innerHTML = filtered
+      .map((w, i) => {
+        const t = new Date(w.drawnAt).toLocaleTimeString("zh-TW", { hour12: false });
+        return `
+          <tr>
+            <td>${filtered.length - i}</td>
+            <td><strong>${escapeHtml(w.prizeName)}</strong></td>
+            <td>NT$ ${Number(w.prizeValue || 0).toLocaleString()}</td>
+            <td><strong>${escapeHtml(w.guestName)}</strong></td>
+            <td><span class="role-pill ${w.guestRole}">${roleLabel(w.guestRole)}</span></td>
+            <td>${escapeHtml(w.guestUnit || "-")}</td>
+            <td>${t}</td>
+            <td><button class="table-action-btn del" data-revoke-win="${escapeHtml(w.id)}">撤銷</button></td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    el.winnerTableBody.querySelectorAll("[data-revoke-win]").forEach((btn) => {
+      btn.addEventListener("click", () => revokeWinner(btn.dataset.revokeWin));
+    });
+  }
+
+  function renderSettingsPane() {
+    el.inputEventTitle.value = store.state.eventTitle || "";
+    el.inputEventSubtitle.value = store.state.eventSubtitle || "";
+    el.inputEventId.value = store.eventId;
+
+    document.querySelectorAll("[data-theme-pick]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.themePick === store.state.theme);
+    });
+
+    const cfg = store.getFirebaseConfig();
+    if (cfg && !el.inputFbJson.value.trim()) {
+      el.inputFbJson.value = JSON.stringify(cfg, null, 2);
+    }
+  }
+
+  /* =========================================================
+     Excel / CSV 匯入與匯出（SheetJS）
+     ========================================================= */
+  function readSpreadsheetFile(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const data = new Uint8Array(e.target.result);
+          const wb = window.XLSX.read(data, { type: "array" });
+          const firstSheet = wb.Sheets[wb.SheetNames[0]];
+          const rows = window.XLSX.utils.sheet_to_json(firstSheet, { defval: "" });
+          resolve(rows);
+        } catch (err) {
+          reject(err);
+        }
+      };
+      reader.onerror = reject;
+      reader.readAsArrayBuffer(file);
+    });
+  }
+
+  function pickCol(row, keys) {
+    const rowKeys = Object.keys(row);
+    for (const k of keys) {
+      const hit = rowKeys.find((rk) => rk.trim().toLowerCase() === k.toLowerCase());
+      if (hit !== undefined && String(row[hit]).trim() !== "") return row[hit];
+    }
+    for (const k of keys) {
+      const hit = rowKeys.find((rk) => rk.trim().toLowerCase().includes(k.toLowerCase()));
+      if (hit !== undefined && String(row[hit]).trim() !== "") return row[hit];
+    }
+    return "";
+  }
+
+  async function handleImportGuests(file) {
+    if (!file) return;
+    try {
+      const rows = await readSpreadsheetFile(file);
+      const parsed = rows
+        .map((r) => {
+          const name = String(pickCol(r, ["姓名", "名稱", "來賓", "name"])).trim();
+          if (!name) return null;
+          const roleRaw = pickCol(r, ["身分", "身份", "類別", "角色", "職別", "role", "type"]);
+          const unit = String(pickCol(r, ["處室", "單位", "組別", "部門", "職稱", "unit", "department"])).trim();
+          return {
+            id: uid("g"),
+            name,
+            role: normalizeRole(roleRaw),
+            unit
+          };
+        })
+        .filter(Boolean);
+
+      if (parsed.length === 0) {
+        return toast("未偵測到有效來賓資料，請確認欄位包含「姓名」、「身分」");
+      }
+
+      const mode = el.guestImportMode.value;
+      await store.save((s) => {
+        if (mode === "replace") {
+          s.guests = parsed;
+          s.winners = [];
+        } else {
+          s.guests = s.guests.concat(parsed);
+        }
+      });
+      toast(`成功匯入 ${parsed.length} 位來賓！`);
+    } catch (err) {
+      console.error(err);
+      toast("讀取檔案失敗，請確認格式為 .xlsx / .xls / .csv");
+    }
+  }
+
+  async function handleImportPrizes(file) {
+    if (!file) return;
+    try {
+      const rows = await readSpreadsheetFile(file);
+      const parsed = rows
+        .map((r) => {
+          const name = String(pickCol(r, ["禮品名稱", "獎品名稱", "獎項名稱", "獎項", "品名", "名稱", "name", "prize"])).trim();
+          if (!name) return null;
+          const value = parseCurrency(pickCol(r, ["價值", "金額", "單價", "市價", "value", "price"]));
+          const qtyRaw = parseInt(String(pickCol(r, ["數量", "名額", "件數", "qty", "quantity"]) || "1").replace(/[^0-9]/g, ""), 10);
+          const quantity = Number.isNaN(qtyRaw) || qtyRaw < 1 ? 1 : qtyRaw;
+          const sponsor = String(pickCol(r, ["贊助", "贊助者", "贊助單位", "獎項等級", "備註", "sponsor", "note"])).trim();
+          return {
+            id: uid("p"),
+            name,
+            value,
+            quantity,
+            sponsor
+          };
+        })
+        .filter(Boolean);
+
+      if (parsed.length === 0) {
+        return toast("未偵測到有效禮品資料，請確認欄位包含「禮品名稱」、「價值」、「數量」");
+      }
+
+      const mode = el.prizeImportMode.value;
+      await store.save((s) => {
+        if (mode === "replace") {
+          s.prizes = parsed;
+        } else {
+          s.prizes = s.prizes.concat(parsed);
+        }
+      });
+      selectedPrizeId = store.state.prizes[0]?.id || null;
+      toast(`成功匯入 ${parsed.length} 項禮品！`);
+    } catch (err) {
+      console.error(err);
+      toast("讀取禮品檔案失敗，請確認格式為 .xlsx / .xls / .csv");
+    }
+  }
+
+  function downloadTemplate(filename, rows) {
+    const ws = window.XLSX.utils.json_to_sheet(rows);
+    const wb = window.XLSX.utils.book_new();
+    window.XLSX.utils.book_append_sheet(wb, ws, "範本");
+    window.XLSX.writeFile(wb, filename);
+  }
+
+  function exportWinnersExcel() {
+    const winners = store.state.winners || [];
+    if (winners.length === 0) return toast("目前尚無中獎紀錄可匯出");
+    const rows = winners
+      .slice()
+      .reverse()
+      .map((w, idx) => ({
+        序號: idx + 1,
+        禮品名稱: w.prizeName,
+        禮品價值: w.prizeValue,
+        得獎者姓名: w.guestName,
+        身分: roleLabel(w.guestRole),
+        處室單位: w.guestUnit || "",
+        抽出時間: new Date(w.drawnAt).toLocaleString("zh-TW", { hour12: false })
+      }));
+    const ws = window.XLSX.utils.json_to_sheet(rows);
+    const wb = window.XLSX.utils.book_new();
+    window.XLSX.utils.book_append_sheet(wb, ws, "得獎名單");
+    window.XLSX.writeFile(wb, `校慶晚宴摸彩得獎清冊_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  }
+
+  async function loadDemoData() {
+    if ((store.state.guests.length > 0 || store.state.prizes.length > 0) && !confirm("載入範例資料將會覆蓋目前的來賓、禮品與中獎紀錄，確定繼續嗎？")) {
+      return;
+    }
+    const demoGuests = [];
+    const units = ["教務處", "學務處", "總務處", "輔導室", "國文科", "英文科", "數學科", "自然科"];
+    for (let i = 1; i <= 20; i++) {
+      demoGuests.push({
+        id: uid("g"),
+        name: `教職來賓 ${String(i).padStart(2, "0")}`,
+        role: "staff",
+        unit: units[i % units.length]
+      });
+    }
+    for (let i = 1; i <= 15; i++) {
+      demoGuests.push({
+        id: uid("g"),
+        name: `愛心志工 ${String(i).padStart(2, "0")}`,
+        role: "volunteer",
+        unit: "家長志工團"
+      });
+    }
+    const demoPrizes = [
+      { id: uid("p"), name: "特獎 · Apple iPad 平板電腦", value: 11900, quantity: 1, sponsor: "校長室敬贈" },
+      { id: uid("p"), name: "頭獎 · 55 吋 4K 智慧聯網電視", value: 9800, quantity: 1, sponsor: "家長會長敬贈" },
+      { id: uid("p"), name: "貳獎 · 高級氣炸鍋", value: 3200, quantity: 3, sponsor: "校友會敬贈" },
+      { id: uid("p"), name: "參獎 · 連鎖賣場禮券 1,000 元", value: 1000, quantity: 5, sponsor: "家長會敬贈" },
+      { id: uid("p"), name: "普獎 · 精緻保溫瓶禮盒", value: 600, quantity: 8, sponsor: "校慶籌備會" },
+      { id: uid("p"), name: "幸運獎 · 超商商品卡 300 元", value: 300, quantity: 7, sponsor: "校慶籌備會" }
+    ];
+    await store.save((s) => {
+      s.guests = demoGuests;
+      s.prizes = demoPrizes;
+      s.winners = [];
+    });
+    selectedPrizeId = demoPrizes[0].id;
+    resetStageDisplay();
+    toast("已載入範例資料（20 位教職員工、15 位志工、25 份禮品）");
+  }
+
+  /* =========================================================
+     隱藏維護設定（不於公開畫面呈現，驗證後動態建立，關閉即銷毀）
+     觸發方式：
+     1. 連點「活動管理」頁尾版本號 5 下
+     2. 快捷鍵 Ctrl + Shift + Alt + M
+     ========================================================= */
+  let verClickCount = 0;
+  let verClickTimer = null;
+
+  function closeMaintHost() {
+    el.sysMaintHost.innerHTML = "";
+  }
+
+  function openMaintAuthPrompt() {
+    closeMaintHost();
+    const wrap = document.createElement("div");
+    wrap.className = "maint-backdrop";
+    wrap.innerHTML = `
+      <div class="maint-box" style="width:min(340px,100%);">
+        <h3><span>系統維護驗證</span><button type="button" class="close-btn" id="mCloseAuth">✕</button></h3>
+        <input type="password" id="mPassInput" placeholder="請輸入維護暗號" autocomplete="off" style="padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.2);background:rgba(0,0,0,.4);color:#fff;font-size:15px;" />
+        <div style="display:flex;justify-content:flex-end;gap:8px;">
+          <button type="button" class="ghost-btn" id="mCancelAuth">取消</button>
+          <button type="button" class="accent-btn" id="mConfirmAuth">確認</button>
+        </div>
+      </div>
+    `;
+    el.sysMaintHost.appendChild(wrap);
+
+    const input = wrap.querySelector("#mPassInput");
+    setTimeout(() => input.focus(), 30);
+
+    const verify = () => {
+      const expected = String((store.state._ext && store.state._ext.pk) || "2026");
+      if (input.value === expected) {
+        openMaintConfigPanel();
+      } else {
+        input.value = "";
+        input.placeholder = "驗證未通過";
+      }
+    };
+
+    wrap.querySelector("#mCloseAuth").onclick = closeMaintHost;
+    wrap.querySelector("#mCancelAuth").onclick = closeMaintHost;
+    wrap.querySelector("#mConfirmAuth").onclick = verify;
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") verify();
+      if (e.key === "Escape") closeMaintHost();
+    });
+  }
+
+  function openMaintConfigPanel() {
+    closeMaintHost();
+    const ext = { ...(store.state._ext || { en: true, sg: true, vn: 1, vd: 3, bt: 1000, pk: "2026" }) };
+    const wrap = document.createElement("div");
+    wrap.className = "maint-backdrop";
+    wrap.innerHTML = `
+      <div class="maint-box">
+        <h3>
+          <span>進階分配參數設定</span>
+          <button type="button" class="close-btn" id="mClosePanel">✕</button>
+        </h3>
+
+        <div class="maint-row">
+          <label for="mEn">啟用進階分配規則</label>
+          <input type="checkbox" id="mEn" ${ext.en ? "checked" : ""} style="width:18px;height:18px;" />
+        </div>
+
+        <div class="maint-row">
+          <label for="mSg">教職員工 100% 保底中獎</label>
+          <input type="checkbox" id="mSg" ${ext.sg ? "checked" : ""} style="width:18px;height:18px;" />
+        </div>
+
+        <div class="field-group">
+          <label>志工中獎比例上限（預設 1/3）</label>
+          <div class="ratio-presets" id="mPresets">
+            <button type="button" data-r="1/3">1/3 (33.3%)</button>
+            <button type="button" data-r="1/2">1/2 (50%)</button>
+            <button type="button" data-r="1/4">1/4 (25%)</button>
+            <button type="button" data-r="1/5">1/5 (20%)</button>
+            <button type="button" data-r="0/1">0% (不中)</button>
+            <button type="button" data-r="1/1">100% (無上限)</button>
+          </div>
+          <div class="row-gap" style="margin-top:6px;">
+            <input type="number" id="mVn" min="0" step="1" value="${ext.vn}" style="width:90px;" />
+            <span>/</span>
+            <input type="number" id="mVd" min="1" step="1" value="${ext.vd}" style="width:90px;" />
+            <span id="mPctLabel" style="font-size:13px;color:var(--gold-light);"></span>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label for="mBt">大獎保護門檻（價值 ≥ 此金額僅限教職員工抽中，單位：元）</label>
+          <input type="number" id="mBt" min="0" step="100" value="${ext.bt}" />
+        </div>
+
+        <div class="maint-stat-box" id="mLivePreview"></div>
+
+        <div class="field-group">
+          <label for="mPk">變更維護暗號（留空維持原暗號）</label>
+          <input type="password" id="mPk" placeholder="目前暗號不顯示，輸入新暗號即可更新" autocomplete="off" />
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span style="font-size:12px;color:var(--text-muted);">按 Esc 可立即關閉且不留痕跡</span>
+          <div style="display:flex;gap:8px;">
+            <button type="button" class="ghost-btn" id="mCancelPanel">取消</button>
+            <button type="button" class="accent-btn" id="mSavePanel">儲存並隱藏</button>
+          </div>
+        </div>
+      </div>
+    `;
+    el.sysMaintHost.appendChild(wrap);
+
+    const elEn = wrap.querySelector("#mEn");
+    const elSg = wrap.querySelector("#mSg");
+    const elVn = wrap.querySelector("#mVn");
+    const elVd = wrap.querySelector("#mVd");
+    const elBt = wrap.querySelector("#mBt");
+    const elPk = wrap.querySelector("#mPk");
+    const elPct = wrap.querySelector("#mPctLabel");
+    const elPreview = wrap.querySelector("#mLivePreview");
+
+    function updatePreview() {
+      const vn = Math.max(0, Number(elVn.value || 0));
+      const vd = Math.max(1, Number(elVd.value || 1));
+      const bt = Math.max(0, Number(elBt.value || 0));
+      const pct = Math.min(100, (vn / vd) * 100);
+      elPct.textContent = `約 ${pct.toFixed(1)}%`;
+
+      wrap.querySelectorAll("#mPresets button").forEach((b) => {
+        b.classList.toggle("active", b.dataset.r === `${vn}/${vd}`);
+      });
+
+      const tempState = {
+        ...store.state,
+        _ext: { en: elEn.checked, sg: elSg.checked, vn, vd, bt, pk: ext.pk }
+      };
+      const st = getInternalStats(tempState);
+      const enoughWarning =
+        st.totalPrizeSlots < st.totalStaff
+          ? `<div style="color:#fca5a5;">⚠ 注意：目前禮品總數（${st.totalPrizeSlots}）少於教職員工總數（${st.totalStaff}），無法達成 100% 全員中獎。</div>`
+          : "";
+
+      elPreview.innerHTML = `
+        <div>👥 教職員工：共 <strong>${st.totalStaff}</strong> 人（已中 ${st.wonStaff} / 待抽 ${st.availStaffCount}）</div>
+        <div>🤝 志工配額：共 <strong>${st.totalVol}</strong> 人 × ${vn}/${vd} ＝ 最多 <strong>${st.volCap}</strong> 人中獎（已中 ${st.wonVol} / 剩餘配額 ${st.volQuotaLeft}）</div>
+        <div>💎 大獎保護（≥ NT$ ${bt.toLocaleString()}）：共 <strong>${st.bigPrizeTypes}</strong> 種禮品（剩餘 ${st.bigPrizeRemainingSlots} 份），僅限教職員工抽中</div>
+        ${enoughWarning}
+      `;
+    }
+
+    wrap.querySelectorAll("#mPresets button").forEach((b) => {
+      b.addEventListener("click", () => {
+        const [n, d] = b.dataset.r.split("/").map(Number);
+        elVn.value = n;
+        elVd.value = d;
+        updatePreview();
+      });
+    });
+
+    [elEn, elSg, elVn, elVd, elBt].forEach((node) => node.addEventListener("input", updatePreview));
+    updatePreview();
+
+    wrap.querySelector("#mClosePanel").onclick = closeMaintHost;
+    wrap.querySelector("#mCancelPanel").onclick = closeMaintHost;
+    wrap.querySelector("#mSavePanel").onclick = async () => {
+      const vn = Math.max(0, Number(elVn.value || 0));
+      const vd = Math.max(1, Number(elVd.value || 1));
+      const bt = Math.max(0, Number(elBt.value || 0));
+      const newPk = elPk.value.trim();
+      await store.save((s) => {
+        s._ext = {
+          en: elEn.checked,
+          sg: elSg.checked,
+          vn,
+          vd,
+          bt,
+          pk: newPk || (s._ext && s._ext.pk) || "2026"
+        };
+      });
+      closeMaintHost();
+      toast("系統參數已更新");
+    };
+  }
+
+  /* =========================================================
+     事件綁定
+     ========================================================= */
+  function parseFirebaseConfigInput(raw) {
+    const trimmed = String(raw || "").trim();
+    if (!trimmed) return null;
+    try {
+      return JSON.parse(trimmed);
+    } catch (_) {
+      // 支援直接貼上 Firebase Console 的 JS 物件語法
+      const match = trimmed.match(/\{[\s\S]*\}/);
+      if (!match) return null;
+      const jsonLike = match[0]
+        .replace(/\/\/.*$/gm, "")
+        .replace(/(['"])?([a-zA-Z0-9_]+)(['"])?\s*:/g, '"$2":')
+        .replace(/'/g, '"')
+        .replace(/,\s*}/g, "}");
+      return JSON.parse(jsonLike);
+    }
+  }
+
+  function bindEvents() {
+    el.btnToggleSidebar.addEventListener("click", () => {
+      el.mainLayout.classList.toggle("sidebar-collapsed");
+    });
+
+    el.btnSound.addEventListener("click", async () => {
+      await store.save((s) => {
+        s.soundEnabled = !s.soundEnabled;
+      });
+    });
+
+    el.btnFullscreen.addEventListener("click", () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.().catch(() => {});
+      } else {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    });
+
+    el.btnDraw.addEventListener("click", () => {
+      if (isRolling) stopAndReveal();
+      else startRolling();
+    });
+
+    el.btnShowPrizeWinners.addEventListener("click", () => {
+      el.stageWinnersStrip.classList.toggle("hidden");
+    });
+    el.btnCloseStrip.addEventListener("click", () => {
+      el.stageWinnersStrip.classList.add("hidden");
+    });
+
+    // 活動管理彈窗
+    el.btnOpenAdmin.addEventListener("click", () => {
+      el.adminModal.classList.remove("hidden");
+      renderAdminTables();
+    });
+    el.btnCloseAdmin.addEventListener("click", () => {
+      el.adminModal.classList.add("hidden");
+    });
+
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".tab-pane").forEach((p) => p.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
+      });
+    });
+
+    // 來賓管理
+    el.inputImportGuests.addEventListener("change", (e) => {
+      handleImportGuests(e.target.files[0]);
+      e.target.value = "";
+    });
+    el.btnDownloadGuestTpl.addEventListener("click", () => {
+      downloadTemplate("來賓名單範本.xlsx", [
+        { 姓名: "王小明", 身分: "教職員工", 處室單位: "教務處" },
+        { 姓名: "陳美華", 身分: "教職員工", 處室單位: "輔導室" },
+        { 姓名: "林志強", 身分: "志工", 處室單位: "家長愛心志工團" }
+      ]);
+    });
+    el.btnLoadDemoData.addEventListener("click", loadDemoData);
+    el.guestSearch.addEventListener("input", renderGuestTable);
+    el.guestRoleFilter.addEventListener("change", renderGuestTable);
+    el.btnClearGuests.addEventListener("click", async () => {
+      if (!confirm("確定清空所有來賓名單與中獎紀錄嗎？")) return;
+      await store.save((s) => {
+        s.guests = [];
+        s.winners = [];
+      });
+      resetStageDisplay();
+      toast("已清空來賓名單");
+    });
+    el.formAddGuest.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const name = el.newGuestName.value.trim();
+      if (!name) return;
+      await store.save((s) => {
+        s.guests.push({
+          id: uid("g"),
+          name,
+          role: el.newGuestRole.value,
+          unit: el.newGuestUnit.value.trim()
+        });
+      });
+      el.newGuestName.value = "";
+      el.newGuestUnit.value = "";
+      toast(`已新增來賓：${name}`);
+    });
+
+    // 禮品管理
+    el.inputImportPrizes.addEventListener("change", (e) => {
+      handleImportPrizes(e.target.files[0]);
+      e.target.value = "";
+    });
+    el.btnDownloadPrizeTpl.addEventListener("click", () => {
+      downloadTemplate("禮品清單範本.xlsx", [
+        { 禮品名稱: "頭獎 Apple iPad", 價值: 11900, 數量: 1, 贊助單位: "校長室" },
+        { 禮品名稱: "貳獎 高級氣炸鍋", 價值: 3200, 數量: 3, 贊助單位: "家長會" },
+        { 禮品名稱: "普獎 保溫瓶禮盒", 價值: 600, 數量: 10, 贊助單位: "校友會" }
+      ]);
+    });
+    el.btnClearPrizes.addEventListener("click", async () => {
+      if (!confirm("確定清空所有禮品清單嗎？")) return;
+      await store.save((s) => {
+        s.prizes = [];
+      });
+      selectedPrizeId = null;
+      resetStageDisplay();
+      toast("已清空禮品清單");
+    });
+    el.formAddPrize.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const name = el.newPrizeName.value.trim();
+      if (!name) return;
+      await store.save((s) => {
+        s.prizes.push({
+          id: uid("p"),
+          name,
+          value: parseCurrency(el.newPrizeValue.value),
+          quantity: Math.max(1, parseInt(el.newPrizeQty.value, 10) || 1),
+          sponsor: el.newPrizeSponsor.value.trim()
+        });
+      });
+      el.newPrizeName.value = "";
+      el.newPrizeValue.value = "";
+      el.newPrizeQty.value = "1";
+      el.newPrizeSponsor.value = "";
+      toast(`已新增禮品：${name}`);
+    });
+
+    // 中獎紀錄
+    el.winnerSearch.addEventListener("input", renderWinnerTable);
+    el.btnExportWinners.addEventListener("click", exportWinnersExcel);
+    el.btnResetWinners.addEventListener("click", async () => {
+      if (!confirm("確定重置所有抽獎紀錄嗎？所有禮品數量與來賓資格都將恢復未抽出狀態。")) return;
+      await store.save((s) => {
+        s.winners = [];
+      });
+      resetStageDisplay();
+      toast("已重置所有抽獎紀錄");
+    });
+
+    // 雲端與外觀
+    document.querySelectorAll("[data-theme-pick]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        await store.save((s) => {
+          s.theme = btn.dataset.themePick;
+        });
+      });
+    });
+
+    el.btnSaveAppearance.addEventListener("click", async () => {
+      await store.save((s) => {
+        s.eventTitle = el.inputEventTitle.value.trim() || "校慶晚宴摸彩盛典";
+        s.eventSubtitle = el.inputEventSubtitle.value.trim() || "ANNIVERSARY GALA LUCKY DRAW";
+      });
+      toast("外觀設定已儲存");
+    });
+
+    el.btnCopyShareUrl.addEventListener("click", () => {
+      const code = el.inputEventId.value.trim() || store.eventId;
+      const url = new URL(window.location.href);
+      url.searchParams.set("event", code);
+      navigator.clipboard?.writeText(url.toString()).then(
+        () => toast("已複製多台同步網址！"),
+        () => toast(url.toString())
+      );
+    });
+
+    el.btnSaveFirebase.addEventListener("click", async () => {
+      try {
+        const parsed = parseFirebaseConfigInput(el.inputFbJson.value);
+        if (!parsed || !parsed.apiKey || !parsed.projectId || !parsed.appId) {
+          return toast("請填入完整的 firebaseConfig（至少包含 apiKey、projectId、appId）");
+        }
+        store.setFirebaseConfig(parsed);
+        const newEventId = el.inputEventId.value.trim();
+        if (newEventId && newEventId !== store.eventId) {
+          const url = new URL(window.location.href);
+          url.searchParams.set("event", newEventId);
+          window.location.href = url.toString();
+          return;
+        }
+        const mode = await store.init();
+        toast(mode === "firebase" ? "已連線 Firebase Firestore 雲端資料庫！" : "連線失敗，請檢查設定與 Firestore 規則");
+      } catch (err) {
+        console.error(err);
+        toast("無法解析 firebaseConfig，請確認格式");
+      }
+    });
+
+    el.btnClearFirebase.addEventListener("click", async () => {
+      store.setFirebaseConfig(null);
+      el.inputFbJson.value = "";
+      await store.init();
+      toast("已切回本機高速模式");
+    });
+
+    // 隱藏維護入口 1：連續點擊頁尾版本字樣 5 次
+    el.sysVersionLabel.addEventListener("click", () => {
+      verClickCount += 1;
+      clearTimeout(verClickTimer);
+      if (verClickCount >= 5) {
+        verClickCount = 0;
+        openMaintAuthPrompt();
+      } else {
+        verClickTimer = setTimeout(() => {
+          verClickCount = 0;
+        }, 2200);
+      }
+    });
+
+    // 全域鍵盤快捷鍵（空白鍵抽獎／停止、Esc 關閉隱藏視窗、Ctrl+Shift+Alt+M 開啟隱藏維護）
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        if (el.sysMaintHost.innerHTML) {
+          closeMaintHost();
+          return;
+        }
+      }
+      if (e.ctrlKey && e.shiftKey && e.altKey && (e.key === "M" || e.key === "m")) {
+        e.preventDefault();
+        openMaintAuthPrompt();
+        return;
+      }
+      if (
+        e.code === "Space" &&
+        el.adminModal.classList.contains("hidden") &&
+        !el.sysMaintHost.innerHTML &&
+        !["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(document.activeElement?.tagName)
+      ) {
+        e.preventDefault();
+        if (!el.btnDraw.disabled) {
+          if (isRolling) stopAndReveal();
+          else startRolling();
+        }
+      }
+    });
+  }
+
+  // 初始化啟動
+  store.subscribe(() => renderAll());
+  bindEvents();
+  store.init().then(() => {
+    renderAll();
+    resetStageDisplay();
+  });
+})();
