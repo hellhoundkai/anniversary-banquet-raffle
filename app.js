@@ -22,7 +22,9 @@
   let editingPrizeId = null;
   let isRolling = false;
   let rollTimer = null;
+  let rollStep = 0;
   let audioCtx = null;
+  let noiseBuffer = null;
 
   // DOM 參照
   const el = {
@@ -43,6 +45,7 @@
     stagePrizeRem: document.getElementById("stagePrizeRem"),
     stagePrizeTotal: document.getElementById("stagePrizeTotal"),
     stageGuestRem: document.getElementById("stageGuestRem"),
+    drawStageCard: document.getElementById("drawStageCard"),
     drawDisplay: document.getElementById("drawDisplay"),
     drawCountSelect: document.getElementById("drawCountSelect"),
     btnDraw: document.getElementById("btnDraw"),
@@ -135,7 +138,9 @@
   }
 
   /* =========================================================
-     音效合成（Web Audio API，免外部音檔）
+     高刺激感典禮音效合成（Web Audio API，免外部音檔）
+     - 滾動中：鼓聲連擊（Snare Drumroll）＋ 低音心跳 ＋ 緊張漸升音階
+     - 揭曉時：禮炮重低音衝擊 ＋ 銅管勝利號角和弦 ＋ 星光風鈴琶音
      ========================================================= */
   function ensureAudio() {
     if (!store.state.soundEnabled) return null;
@@ -146,67 +151,197 @@
     if (audioCtx && audioCtx.state === "suspended") {
       audioCtx.resume().catch(() => {});
     }
+    if (audioCtx && !noiseBuffer) {
+      const len = audioCtx.sampleRate * 0.6;
+      const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      noiseBuffer = buf;
+    }
     return audioCtx;
   }
 
-  function playTickSound() {
+  function playTickSound(step = 0) {
     const ctx = ensureAudio();
     if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // 1. 緊張遞增音階（隨滾動步數緩慢拉高音高，營造屏息刺激感）
+    const scale = [330, 370, 415, 440, 494, 554, 622, 659, 740, 831];
+    const baseFreq = scale[step % scale.length] * (1 + Math.min(0.45, step * 0.012));
     const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
+    const oscGain = ctx.createGain();
     osc.type = "triangle";
-    osc.frequency.setValueAtTime(520 + Math.random() * 140, ctx.currentTime);
-    gain.gain.setValueAtTime(0.06, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.045);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.05);
+    osc.frequency.setValueAtTime(baseFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.08, now + 0.05);
+    oscGain.gain.setValueAtTime(0.085, now);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+    osc.connect(oscGain);
+    oscGain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.06);
+
+    // 2. 小鼓連擊（Snare Roll）
+    if (noiseBuffer) {
+      const snare = ctx.createBufferSource();
+      snare.buffer = noiseBuffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = "bandpass";
+      filter.frequency.setValueAtTime(1800, now);
+      filter.Q.setValueAtTime(1.2, now);
+      const sGain = ctx.createGain();
+      sGain.gain.setValueAtTime(step % 2 === 0 ? 0.09 : 0.055, now);
+      sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+      snare.connect(filter);
+      filter.connect(sGain);
+      sGain.connect(ctx.destination);
+      snare.start(now);
+      snare.stop(now + 0.06);
+    }
+
+    // 3. 每 4 拍重低音心跳鼓（Kick）
+    if (step % 4 === 0) {
+      const kick = ctx.createOscillator();
+      const kGain = ctx.createGain();
+      kick.type = "sine";
+      kick.frequency.setValueAtTime(130, now);
+      kick.frequency.exponentialRampToValueAtTime(42, now + 0.09);
+      kGain.gain.setValueAtTime(0.18, now);
+      kGain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+      kick.connect(kGain);
+      kGain.connect(ctx.destination);
+      kick.start(now);
+      kick.stop(now + 0.11);
+    }
   }
 
   function playWinSound() {
     const ctx = ensureAudio();
     if (!ctx) return;
-    const notes = [523.25, 659.25, 783.99, 1046.5];
-    notes.forEach((freq, i) => {
+    const now = ctx.currentTime;
+
+    // 1. 禮炮重低音衝擊（Sub-bass Boom）
+    const boom = ctx.createOscillator();
+    const boomGain = ctx.createGain();
+    boom.type = "sine";
+    boom.frequency.setValueAtTime(140, now);
+    boom.frequency.exponentialRampToValueAtTime(34, now + 0.42);
+    boomGain.gain.setValueAtTime(0.35, now);
+    boomGain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+    boom.connect(boomGain);
+    boomGain.connect(ctx.destination);
+    boom.start(now);
+    boom.stop(now + 0.5);
+
+    // 2. 禮炮鈸聲（Cymbal / Confetti Pop Crash）
+    if (noiseBuffer) {
+      const crash = ctx.createBufferSource();
+      crash.buffer = noiseBuffer;
+      const hp = ctx.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.setValueAtTime(3200, now);
+      const cGain = ctx.createGain();
+      cGain.gain.setValueAtTime(0.22, now);
+      cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
+      crash.connect(hp);
+      hp.connect(cGain);
+      cGain.connect(ctx.destination);
+      crash.start(now);
+      crash.stop(now + 0.55);
+    }
+
+    // 3. 交響銅管勝利號角（Brass Fanfare）
+    const fanfare = [
+      { freq: 523.25, t: 0.02, dur: 0.18, vol: 0.15 }, // C5
+      { freq: 659.25, t: 0.13, dur: 0.18, vol: 0.16 }, // E5
+      { freq: 783.99, t: 0.24, dur: 0.22, vol: 0.17 }, // G5
+      { freq: 1046.5, t: 0.36, dur: 0.95, vol: 0.22 }, // C6 主高音
+      { freq: 523.25, t: 0.36, dur: 0.92, vol: 0.13 }, // C5 和聲
+      { freq: 659.25, t: 0.36, dur: 0.92, vol: 0.13 }, // E5 和聲
+      { freq: 783.99, t: 0.36, dur: 0.92, vol: 0.13 }  // G5 和聲
+    ];
+    fanfare.forEach((n) => {
       const osc = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
       const gain = ctx.createGain();
-      osc.type = "sine";
-      const t = ctx.currentTime + i * 0.09;
-      osc.frequency.setValueAtTime(freq, t);
-      gain.gain.setValueAtTime(0.14, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
-      osc.connect(gain);
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(n.freq, now + n.t);
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(2400, now + n.t);
+      filter.frequency.exponentialRampToValueAtTime(1100, now + n.t + n.dur);
+      gain.gain.setValueAtTime(0.001, now + n.t);
+      gain.gain.linearRampToValueAtTime(n.vol, now + n.t + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + n.t + n.dur);
+      osc.connect(filter);
+      filter.connect(gain);
       gain.connect(ctx.destination);
+      osc.start(now + n.t);
+      osc.stop(now + n.t + n.dur + 0.05);
+    });
+
+    // 4. 星光風鈴高音琶音（Sparkle Chimes）
+    const chimes = [1046.5, 1318.5, 1567.98, 2093.0, 2637.02];
+    chimes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      const t = now + 0.48 + idx * 0.065;
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.08, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
+      osc.connect(g);
+      g.connect(ctx.destination);
       osc.start(t);
-      osc.stop(t + 0.58);
+      osc.stop(t + 0.48);
     });
   }
 
   /* =========================================================
-     金色紙花彩帶特效
+     三層豪華禮炮＋星光煙火＋金箔彩帶特效
      ========================================================= */
   let confettiParticles = [];
   let confettiAnimId = null;
+
+  function spawnConfettiBurst(originX, originY, count, spreadAngle, baseAngle, speedMin, speedMax) {
+    const colors = ["#fff7d6", "#fde047", "#f4c869", "#d99b26", "#fb7185", "#f97316", "#ffffff", "#38bdf8"];
+    const shapes = ["rect", "ribbon", "star"];
+    for (let i = 0; i < count; i++) {
+      const angle = baseAngle + (Math.random() - 0.5) * spreadAngle;
+      const speed = speedMin + Math.random() * (speedMax - speedMin);
+      confettiParticles.push({
+        x: originX,
+        y: originY,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        size: 6 + Math.random() * 8,
+        color: colors[Math.floor(Math.random() * colors.length)],
+        shape: shapes[Math.floor(Math.random() * shapes.length)],
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 0.3,
+        gravity: 0.24 + Math.random() * 0.12,
+        alpha: 1,
+        decay: 0.0055 + Math.random() * 0.004
+      });
+    }
+  }
 
   function launchConfetti() {
     const canvas = el.confettiCanvas;
     const ctx = canvas.getContext("2d");
     canvas.width = window.innerWidth;
     canvas.height = window.innerHeight;
-    const colors = ["#fff3c4", "#f4c869", "#d99b26", "#f87171", "#fde047", "#ffffff"];
+    confettiParticles = [];
 
-    confettiParticles = Array.from({ length: 130 }, () => ({
-      x: canvas.width * (0.25 + Math.random() * 0.5),
-      y: canvas.height * 0.42,
-      vx: (Math.random() - 0.5) * 16,
-      vy: -6 - Math.random() * 12,
-      size: 6 + Math.random() * 7,
-      color: colors[Math.floor(Math.random() * colors.length)],
-      rot: Math.random() * Math.PI * 2,
-      vrot: (Math.random() - 0.5) * 0.25,
-      alpha: 1
-    }));
+    // 第一波：左右雙側斜上禮炮 ＋ 中央星光大爆發
+    spawnConfettiBurst(canvas.width * 0.08, canvas.height * 0.82, 75, 0.9, -Math.PI * 0.34, 12, 24);
+    spawnConfettiBurst(canvas.width * 0.92, canvas.height * 0.82, 75, 0.9, -Math.PI * 0.66, 12, 24);
+    spawnConfettiBurst(canvas.width * 0.5, canvas.height * 0.42, 95, Math.PI * 2, 0, 5, 17);
+
+    // 第二波（延遲 420ms）：上方雙點金箔煙火補射
+    setTimeout(() => {
+      spawnConfettiBurst(canvas.width * 0.28, canvas.height * 0.28, 55, Math.PI * 2, 0, 4, 14);
+      spawnConfettiBurst(canvas.width * 0.72, canvas.height * 0.28, 55, Math.PI * 2, 0, 4, 14);
+    }, 420);
 
     if (confettiAnimId) cancelAnimationFrame(confettiAnimId);
 
@@ -216,18 +351,26 @@
       confettiParticles.forEach((p) => {
         p.x += p.vx;
         p.y += p.vy;
-        p.vy += 0.32;
-        p.vx *= 0.99;
+        p.vy += p.gravity;
+        p.vx *= 0.985;
         p.rot += p.vrot;
-        p.alpha -= 0.008;
-        if (p.alpha > 0 && p.y < canvas.height + 30) {
+        p.alpha -= p.decay;
+        if (p.alpha > 0 && p.y < canvas.height + 40) {
           alive = true;
           ctx.save();
           ctx.globalAlpha = Math.max(0, p.alpha);
           ctx.translate(p.x, p.y);
           ctx.rotate(p.rot);
           ctx.fillStyle = p.color;
-          ctx.fillRect(-p.size / 2, -p.size / 3, p.size, p.size * 0.6);
+          if (p.shape === "star") {
+            ctx.beginPath();
+            ctx.arc(0, 0, p.size * 0.38, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (p.shape === "ribbon") {
+            ctx.fillRect(-p.size * 0.8, -p.size * 0.2, p.size * 1.6, p.size * 0.36);
+          } else {
+            ctx.fillRect(-p.size / 2, -p.size / 3, p.size, p.size * 0.65);
+          }
           ctx.restore();
         }
       });
@@ -377,6 +520,7 @@
   function resetStageDisplay() {
     const prize = getSelectedPrize();
     const rem = prize ? getPrizeRemaining(store.state, prize.id) : 0;
+    el.drawStageCard.classList.remove("is-rolling", "celebrating");
     el.drawDisplay.className = "draw-display idle";
     el.drawDisplay.innerHTML = `
       <div class="idle-prompt">
@@ -400,7 +544,10 @@
     if (pool.length === 0) return toast("所有來賓皆已中獎");
 
     isRolling = true;
+    rollStep = 0;
     el.btnDrawLabel.textContent = "停止揭曉";
+    el.drawStageCard.classList.remove("celebrating");
+    el.drawStageCard.classList.add("is-rolling");
     el.drawDisplay.className = "draw-display rolling";
 
     const renderFlash = () => {
@@ -408,16 +555,16 @@
       if (!sample) return;
       el.drawDisplay.innerHTML = `
         <div class="single-spotlight">
-          <div class="spotlight-badge">抽獎進行中...</div>
+          <div class="spotlight-badge">🥁 緊張倒數・抽獎進行中 🥁</div>
           <div class="spotlight-name">${escapeHtml(sample.name)}</div>
           <div class="spotlight-unit">${escapeHtml(sample.unit || roleLabel(sample.role))}</div>
         </div>
       `;
-      playTickSound();
+      playTickSound(rollStep++);
     };
 
     renderFlash();
-    rollTimer = setInterval(renderFlash, 65);
+    rollTimer = setInterval(renderFlash, 62);
   }
 
   async function stopAndReveal() {
@@ -426,6 +573,7 @@
     rollTimer = null;
     isRolling = false;
     el.btnDrawLabel.textContent = "開始摸彩";
+    el.drawStageCard.classList.remove("is-rolling");
 
     const prize = getSelectedPrize();
     if (!prize) return;
@@ -457,15 +605,21 @@
       s.winners.unshift(...newRecords);
     });
 
-    // 揭曉畫面
+    // 豪華揭曉畫面（觸發聚光燈旋轉＋金屬微光掃過）
+    el.drawStageCard.classList.remove("celebrating");
+    void el.drawStageCard.offsetWidth;
+    el.drawStageCard.classList.add("celebrating");
+
     el.drawDisplay.className = "draw-display revealed";
     if (chosenGuests.length === 1) {
       const g = chosenGuests[0];
       el.drawDisplay.innerHTML = `
         <div class="single-spotlight">
-          <div class="spotlight-badge">🎉 恭喜中獎 🎉</div>
+          <div class="winner-crown">👑</div>
+          <div class="spotlight-badge">✨ 恭喜幸運得主 ✨</div>
           <div class="spotlight-name">${escapeHtml(g.name)}</div>
           <div class="spotlight-unit">${escapeHtml(g.unit ? `${g.unit} · ${roleLabel(g.role)}` : roleLabel(g.role))}</div>
+          <div class="spotlight-prize-ribbon">🎁 ${escapeHtml(prize.name)}</div>
         </div>
       `;
     } else {
@@ -474,7 +628,8 @@
           ${chosenGuests
             .map(
               (g, idx) => `
-              <div class="winner-tile" style="animation-delay:${idx * 0.06}s">
+              <div class="winner-tile" style="animation-delay:${idx * 0.08}s">
+                <div style="font-size:20px;margin-bottom:4px;">🏆</div>
                 <div class="winner-tile-name">${escapeHtml(g.name)}</div>
                 <div class="winner-tile-sub">${escapeHtml(g.unit || roleLabel(g.role))}</div>
               </div>
@@ -1119,13 +1274,13 @@
       };
       const st = getInternalStats(tempState);
       const enoughWarning =
-        st.totalPrizeSlots < st.totalStaff
-          ? `<div style="color:#fca5a5;">⚠ 注意：目前禮品總數（${st.totalPrizeSlots}）少於教職員工總數（${st.totalStaff}），無法達成 100% 全員中獎。</div>`
-          : "";
+        st.staffShortfall > 0
+          ? `<div style="color:#f87171;font-weight:700;">⚠ 警示：剩餘獎項（${st.remainingPrizeSlots} 份）少於未中獎教職員工（${st.availStaffCount} 位），還差 ${st.staffShortfall} 份獎品才能達成人人有獎！</div>`
+          : `<div style="color:#4ade80;">✅ 剩餘獎項精算正常：剩餘 ${st.remainingPrizeSlots} 份 ≥ 未中教職員工 ${st.availStaffCount} 位（安全餘裕 ${st.safeSurplusForVol} 份，保證教職員工人人有獎）</div>`;
 
       elPreview.innerHTML = `
         <div>👥 教職員工：共 <strong>${st.totalStaff}</strong> 人（已中 ${st.wonStaff} / 待抽 ${st.availStaffCount}）</div>
-        <div>🤝 志工配額：共 <strong>${st.totalVol}</strong> 人 × ${vn}/${vd} ＝ 最多 <strong>${st.volCap}</strong> 人中獎（已中 ${st.wonVol} / 剩餘配額 ${st.volQuotaLeft}）</div>
+        <div>🤝 志工配額：共 <strong>${st.totalVol}</strong> 人 × ${vn}/${vd} ＝ 比例上限 <strong>${st.volCap}</strong> 人（已中 ${st.wonVol} / 實際有效剩餘額度 <strong>${st.effectiveVolQuota}</strong> 人）</div>
         <div>💎 大獎保護（≥ NT$ ${bt.toLocaleString()}）：共 <strong>${st.bigPrizeTypes}</strong> 種禮品（剩餘 ${st.bigPrizeRemainingSlots} 份），僅限教職員工抽中</div>
         ${enoughWarning}
       `;

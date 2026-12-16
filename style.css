@@ -38,6 +38,119 @@ body[data-theme="midnight-gold"] {
   --border-strong: rgba(244, 200, 105, 0.6);
 }
 
+/* 璀璨白金配色（高雅珍珠白 + 香檳金，明亮宴會廳投影首選） */
+body[data-theme="platinum-gold"] {
+  --bg-deep: #f4efe6;
+  --bg-mid: #fffdf9;
+  --bg-panel: rgba(255, 253, 248, 0.92);
+  --bg-card: rgba(184, 132, 36, 0.06);
+  --border-subtle: rgba(184, 132, 36, 0.28);
+  --border-strong: rgba(184, 132, 36, 0.68);
+  --gold-light: #7c5210;
+  --gold-main: #b88424;
+  --gold-deep: #8c5e12;
+  --text-main: #2a2115;
+  --text-muted: rgba(42, 33, 21, 0.68);
+  --shadow-gold: 0 18px 50px rgba(138, 100, 32, 0.16), 0 0 28px rgba(212, 165, 68, 0.2);
+  background:
+    radial-gradient(circle at 18% 12%, rgba(235, 196, 108, 0.26), transparent 44%),
+    radial-gradient(circle at 85% 88%, rgba(226, 182, 86, 0.22), transparent 46%),
+    linear-gradient(145deg, #f3ede2 0%, #ffffff 52%, #f5eee2 100%);
+}
+
+body[data-theme="platinum-gold"] .topbar {
+  background: rgba(255, 253, 248, 0.85);
+}
+
+body[data-theme="platinum-gold"] .brand-text h1 {
+  background: linear-gradient(180deg, #5c3b08 0%, #a6741b 60%, #7a510c 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+body[data-theme="platinum-gold"] .prize-sidebar {
+  background: rgba(255, 252, 245, 0.72);
+}
+
+body[data-theme="platinum-gold"] .prize-card {
+  background: rgba(255, 255, 255, 0.75);
+  border-color: rgba(184, 132, 36, 0.2);
+}
+
+body[data-theme="platinum-gold"] .prize-card.active {
+  background: linear-gradient(135deg, rgba(240, 194, 94, 0.28), rgba(255, 250, 236, 0.95));
+}
+
+body[data-theme="platinum-gold"] .stage-prize-name {
+  color: #2a1e0c;
+  text-shadow: 0 4px 16px rgba(184, 132, 36, 0.22);
+}
+
+body[data-theme="platinum-gold"] .spotlight-name {
+  background: linear-gradient(180deg, #4b2f04 0%, #9b6a14 55%, #c58f28 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 6px 18px rgba(184, 132, 36, 0.28));
+}
+
+body[data-theme="platinum-gold"] .batch-selector select {
+  background: #ffffff;
+  color: #6b470c;
+}
+
+body[data-theme="platinum-gold"] .sync-badge.firebase {
+  color: #15803d;
+  background: rgba(34, 197, 94, 0.14);
+}
+
+body[data-theme="platinum-gold"] .stage-winners-strip {
+  background: rgba(255, 252, 244, 0.85);
+}
+
+body[data-theme="platinum-gold"] .modal-panel,
+body[data-theme="platinum-gold"] .maint-box {
+  background: #fffdf9;
+  color: #2a2115;
+}
+
+body[data-theme="platinum-gold"] .admin-tabs {
+  background: rgba(184, 132, 36, 0.06);
+}
+
+body[data-theme="platinum-gold"] .data-table thead th {
+  background: #f6efe2;
+  color: #6b470c;
+}
+
+body[data-theme="platinum-gold"] .mini-select,
+body[data-theme="platinum-gold"] .search-input,
+body[data-theme="platinum-gold"] .inline-form input,
+body[data-theme="platinum-gold"] .inline-form select,
+body[data-theme="platinum-gold"] .field-group input,
+body[data-theme="platinum-gold"] .field-group textarea,
+body[data-theme="platinum-gold"] .cell-input,
+body[data-theme="platinum-gold"] .cell-select {
+  background: #ffffff;
+  color: #2a2115;
+  border-color: rgba(184, 132, 36, 0.32);
+}
+
+body[data-theme="platinum-gold"] .role-pill.staff {
+  background: rgba(37, 99, 235, 0.14);
+  color: #1d4ed8;
+}
+
+body[data-theme="platinum-gold"] .role-pill.volunteer {
+  background: rgba(5, 150, 105, 0.14);
+  color: #047857;
+}
+
+body[data-theme="platinum-gold"] .toast {
+  background: #ffffff;
+  color: #6b470c;
+  box-shadow: 0 10px 28px rgba(138, 100, 32, 0.22);
+}
+
 * {
   box-sizing: border-box;
   margin: 0;
@@ -360,12 +473,12 @@ html, body {
 /* 滾動與揭曉舞台卡片 */
 .draw-stage-card {
   width: min(980px, 100%);
-  min-height: 310px;
-  max-height: 46vh;
+  min-height: 330px;
+  max-height: 48vh;
   border-radius: 26px;
   border: 1.5px solid var(--border-strong);
   background:
-    radial-gradient(circle at 50% 0%, rgba(240, 194, 94, 0.15), transparent 65%),
+    radial-gradient(circle at 50% 0%, rgba(240, 194, 94, 0.16), transparent 65%),
     var(--bg-panel);
   box-shadow: var(--shadow-gold);
   position: relative;
@@ -373,7 +486,93 @@ html, body {
   align-items: center;
   justify-content: center;
   padding: 28px 32px;
+  overflow: hidden;
+  transition: box-shadow 0.35s ease, border-color 0.35s ease, transform 0.35s ease;
+}
+
+.draw-stage-card.is-rolling {
+  border-color: #fde047;
+  animation: rollingBorderPulse 0.45s ease-in-out infinite alternate;
+}
+
+@keyframes rollingBorderPulse {
+  from {
+    box-shadow: 0 12px 45px rgba(0, 0, 0, 0.45), 0 0 24px rgba(244, 200, 105, 0.35);
+  }
+  to {
+    box-shadow: 0 14px 55px rgba(0, 0, 0, 0.5), 0 0 58px rgba(253, 224, 71, 0.72), inset 0 0 28px rgba(244, 200, 105, 0.22);
+  }
+}
+
+.draw-stage-card.celebrating {
+  border-color: #fde68a;
+  animation: celebrateGlow 1.6s ease-in-out infinite alternate;
+}
+
+@keyframes celebrateGlow {
+  from {
+    box-shadow: 0 16px 56px rgba(0, 0, 0, 0.45), 0 0 38px rgba(244, 200, 105, 0.48), inset 0 0 32px rgba(244, 200, 105, 0.18);
+  }
+  to {
+    box-shadow: 0 20px 68px rgba(0, 0, 0, 0.52), 0 0 76px rgba(253, 224, 71, 0.85), inset 0 0 52px rgba(244, 200, 105, 0.32);
+  }
+}
+
+/* 旋轉放射聚光燈（中獎揭曉時顯現） */
+.stage-sunburst {
+  position: absolute;
+  width: 150%;
+  aspect-ratio: 1;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: repeating-conic-gradient(
+    from 0deg,
+    rgba(250, 204, 21, 0.16) 0deg 10deg,
+    transparent 10deg 24deg
+  );
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.4s ease;
+  z-index: 0;
+}
+
+.draw-stage-card.celebrating .stage-sunburst {
+  opacity: 1;
+  animation: spinSunburst 18s linear infinite;
+}
+
+@keyframes spinSunburst {
+  from { transform: translate(-50%, -50%) rotate(0deg); }
+  to { transform: translate(-50%, -50%) rotate(360deg); }
+}
+
+/* 金屬微光掃過 */
+.stage-shimmer {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(115deg, transparent 25%, rgba(255, 245, 200, 0.35) 50%, transparent 75%);
+  transform: translateX(-120%);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.draw-stage-card.celebrating .stage-shimmer {
+  animation: shimmerSweep 1.3s ease-out 1;
+}
+
+@keyframes shimmerSweep {
+  from { transform: translateX(-120%); }
+  to { transform: translateX(120%); }
+}
+
+.draw-display {
+  width: 100%;
+  max-height: 42vh;
   overflow-y: auto;
+  text-align: center;
+  position: relative;
+  z-index: 2;
 }
 
 .stage-ornament {
@@ -419,29 +618,42 @@ html, body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+}
+
+.winner-crown {
+  font-size: 46px;
+  line-height: 1;
+  filter: drop-shadow(0 4px 16px rgba(250, 204, 21, 0.65));
+  animation: crownFloat 1.4s ease-in-out infinite alternate;
+}
+
+@keyframes crownFloat {
+  from { transform: translateY(0) scale(1); }
+  to { transform: translateY(-6px) scale(1.08); }
 }
 
 .spotlight-badge {
   font-size: 16px;
   font-weight: 700;
-  padding: 5px 18px;
+  padding: 5px 22px;
   border-radius: 999px;
-  background: rgba(240, 194, 94, 0.2);
+  background: linear-gradient(135deg, rgba(253, 224, 71, 0.3), rgba(217, 155, 38, 0.22));
   border: 1px solid var(--border-strong);
   color: var(--gold-light);
-  letter-spacing: 2px;
+  letter-spacing: 3px;
+  box-shadow: 0 4px 18px rgba(240, 194, 94, 0.25);
 }
 
 .spotlight-name {
   font-family: "Noto Serif TC", serif;
-  font-size: clamp(54px, 8vw, 108px);
+  font-size: clamp(56px, 8.2vw, 112px);
   font-weight: 900;
   letter-spacing: 8px;
-  background: linear-gradient(180deg, #ffffff 0%, #fff4cc 50%, #f0c25e 100%);
+  background: linear-gradient(180deg, #ffffff 0%, #fff4cc 48%, #f0c25e 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
-  filter: drop-shadow(0 8px 26px rgba(0, 0, 0, 0.65));
+  filter: drop-shadow(0 10px 28px rgba(0, 0, 0, 0.55));
   line-height: 1.15;
 }
 
@@ -451,40 +663,55 @@ html, body {
   letter-spacing: 2px;
 }
 
+.spotlight-prize-ribbon {
+  margin-top: 6px;
+  padding: 7px 24px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, rgba(240, 194, 94, 0.26), transparent);
+  border-top: 1px solid var(--border-strong);
+  border-bottom: 1px solid var(--border-strong);
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--gold-light);
+  letter-spacing: 1.5px;
+}
+
 .rolling .spotlight-name {
-  animation: pulseRoll 0.14s infinite alternate;
+  animation: pulseRoll 0.11s infinite alternate;
 }
 
 @keyframes pulseRoll {
-  from { transform: scale(0.985); opacity: 0.9; }
-  to { transform: scale(1.015); opacity: 1; }
+  from { transform: scale(0.975); opacity: 0.88; }
+  to { transform: scale(1.025); opacity: 1; }
 }
 
 .revealed {
-  animation: popReveal 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: grandReveal 0.6s cubic-bezier(0.18, 1.25, 0.36, 1);
 }
 
-@keyframes popReveal {
-  0% { transform: scale(0.76); opacity: 0; }
-  65% { transform: scale(1.05); opacity: 1; }
-  100% { transform: scale(1); }
+@keyframes grandReveal {
+  0% { transform: scale(0.55); opacity: 0; filter: brightness(1.8); }
+  60% { transform: scale(1.06); opacity: 1; filter: brightness(1.15); }
+  100% { transform: scale(1); filter: brightness(1); }
 }
 
 /* 多人同時揭曉網格 */
 .multi-winner-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
   gap: 14px;
   width: 100%;
+  padding: 6px 4px;
 }
 
 .winner-tile {
-  padding: 16px 14px;
+  padding: 18px 14px;
   border-radius: 16px;
-  border: 1px solid var(--border-strong);
-  background: linear-gradient(160deg, rgba(240, 194, 94, 0.16), rgba(255, 255, 255, 0.04));
+  border: 1.5px solid var(--border-strong);
+  background: linear-gradient(160deg, rgba(240, 194, 94, 0.22), rgba(255, 255, 255, 0.06));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25), 0 0 18px rgba(240, 194, 94, 0.18);
   text-align: center;
-  animation: popReveal 0.4s ease both;
+  animation: grandReveal 0.55s cubic-bezier(0.18, 1.25, 0.36, 1) both;
 }
 
 .winner-tile-name {

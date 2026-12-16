@@ -87,17 +87,28 @@
       }
     });
 
+    const availStaffCount = totalStaff - wonStaff;
+    const availVolCount = totalVol - wonVol;
+    const ratioQuotaLeft = Math.max(0, volCap - wonVol);
+    // 自動計算剩餘獎項安全餘裕：扣除尚未中獎教職員工數後，最多還能分給志工的名額
+    const safeSurplusForVol = ext.sg ? Math.max(0, remainingPrizeSlots - availStaffCount) : remainingPrizeSlots;
+    const effectiveVolQuota = Math.min(ratioQuotaLeft, safeSurplusForVol);
+    const staffShortfall = Math.max(0, availStaffCount - remainingPrizeSlots);
+
     return {
       totalGuests: guests.length,
       totalStaff,
       totalVol,
       wonStaff,
       wonVol,
-      availStaffCount: totalStaff - wonStaff,
-      availVolCount: totalVol - wonVol,
+      availStaffCount,
+      availVolCount,
       volRatio: ratio,
       volCap,
-      volQuotaLeft: Math.max(0, volCap - wonVol),
+      volQuotaLeft: ratioQuotaLeft,
+      safeSurplusForVol,
+      effectiveVolQuota,
+      staffShortfall,
       totalPrizeSlots,
       remainingPrizeSlots,
       bigPrizeTypes,
@@ -162,24 +173,24 @@
           chosen = pickRandomItem(availVol);
         }
       } else {
-        // 一般獎：兼顧教職員工 100% 保底 + 志工上限比例 + 自然穿插
-        const volQuotaLeft = Math.max(0, volCap - wonVolCount);
+        // 一般獎：自動精算剩餘獎項名額，確保教職員工 100% 人人有獎 + 志工不超過比例上限
+        const ratioQuotaLeft = Math.max(0, volCap - wonVolCount);
+        const safeSurplusForVol = ext.sg ? Math.max(0, remainingTotalSlots - availStaff.length) : remainingTotalSlots;
+        const effectiveVolQuota = Math.min(ratioQuotaLeft, safeSurplusForVol);
 
         if (availStaff.length === 0) {
           chosen = pickRandomItem(availVol);
-        } else if (availVol.length === 0 || volQuotaLeft <= 0) {
-          chosen = pickRandomItem(availStaff);
-        } else if (ext.sg && remainingTotalSlots <= availStaff.length) {
-          // 安全閥：剩餘總獎品數已 <= 剩餘未中獎教職員工數，強制確保教職員工 100% 中獎
+        } else if (availVol.length === 0 || effectiveVolQuota <= 0) {
+          // 剩餘獎項扣掉未中獎教職員工已無餘裕，或志工已達上限 -> 強制抽教職員工保底
           chosen = pickRandomItem(availStaff);
         } else {
           // 扣除大獎必消耗的教職員工名額後，估算一般獎中教職員工與志工的自然權重
           let staffWeight = Math.max(0, availStaff.length - remainingBigSlots);
-          if (staffWeight === 0 && remainingRegularSlots > volQuotaLeft) {
-            staffWeight = remainingRegularSlots - volQuotaLeft;
+          if (staffWeight === 0 && remainingRegularSlots > effectiveVolQuota) {
+            staffWeight = remainingRegularSlots - effectiveVolQuota;
           }
-          const totalWeight = staffWeight + volQuotaLeft;
-          const volProb = totalWeight > 0 ? volQuotaLeft / totalWeight : 0;
+          const totalWeight = staffWeight + effectiveVolQuota;
+          const volProb = totalWeight > 0 ? effectiveVolQuota / totalWeight : 0;
 
           if (secureRandomFloat() < volProb) {
             chosen = pickRandomItem(availVol);
