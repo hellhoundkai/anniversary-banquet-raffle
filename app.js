@@ -37,6 +37,7 @@
     btnToggleSidebar: document.getElementById("btnToggleSidebar"),
     btnSound: document.getElementById("btnSound"),
     btnFullscreen: document.getElementById("btnFullscreen"),
+    btnOpenStageWindow: document.getElementById("btnOpenStageWindow"),
     btnOpenAdmin: document.getElementById("btnOpenAdmin"),
 
     prizeList: document.getElementById("prizeList"),
@@ -80,6 +81,7 @@
     btnLoadDemoData: document.getElementById("btnLoadDemoData"),
     guestSearch: document.getElementById("guestSearch"),
     guestRoleFilter: document.getElementById("guestRoleFilter"),
+    guestWinFilter: document.getElementById("guestWinFilter"),
     btnClearGuests: document.getElementById("btnClearGuests"),
     formAddGuest: document.getElementById("formAddGuest"),
     newGuestName: document.getElementById("newGuestName"),
@@ -463,12 +465,25 @@
       .join("");
 
     el.prizeList.querySelectorAll(".prize-card").forEach((card) => {
-      card.addEventListener("click", () => {
+      card.addEventListener("click", async () => {
         if (isRolling) return;
         selectedPrizeId = card.dataset.prizeId;
+        const p = (store.state.prizes || []).find((x) => x.id === selectedPrizeId);
         renderSidebarPrizes();
         renderStageHeader();
         resetStageDisplay();
+        if (p) {
+          await store.save((s) => {
+            s.liveStage = {
+              selectedPrizeId: p.id,
+              status: "idle",
+              prizeName: p.name,
+              prizeSponsor: p.sponsor || "",
+              lastWinners: [],
+              actionId: Date.now()
+            };
+          });
+        }
       });
     });
   }
@@ -571,8 +586,17 @@
   async function enterNextRound() {
     const nextRound = getCurrentRound(store.state) + 1;
     el.nextRoundModal.classList.add("hidden");
+    const prize = getSelectedPrize();
     await store.save((s) => {
       s.currentRound = nextRound;
+      s.liveStage = {
+        selectedPrizeId: prize ? prize.id : null,
+        status: "idle",
+        prizeName: prize ? prize.name : "第 " + nextRound + " 輪加碼摸彩",
+        prizeSponsor: prize ? prize.sponsor || "" : "",
+        lastWinners: [],
+        actionId: Date.now()
+      };
     });
     resetStageDisplay();
     playWinSound();
@@ -583,7 +607,7 @@
   /* =========================================================
      抽獎流程（開始滾動 → 停止揭曉）
      ========================================================= */
-  function startRolling() {
+  async function startRolling() {
     const prize = getSelectedPrize();
     if (!prize) return toast("請先匯入禮品清單");
     const rem = getPrizeRemaining(store.state, prize.id);
@@ -613,6 +637,18 @@
     el.drawStageCard.classList.remove("celebrating");
     el.drawStageCard.classList.add("is-rolling");
     el.drawDisplay.className = "draw-display rolling";
+
+    // 同步通知投影大螢幕進入滾動狀態
+    store.save((s) => {
+      s.liveStage = {
+        selectedPrizeId: prize.id,
+        status: "rolling",
+        prizeName: prize.name,
+        prizeSponsor: prize.sponsor || "",
+        lastWinners: [],
+        actionId: Date.now()
+      };
+    });
 
     const renderFlash = () => {
       const sample = pickRandomItem(pool);
@@ -675,6 +711,18 @@
 
     await store.save((s) => {
       s.winners.unshift(...newRecords);
+      s.liveStage = {
+        selectedPrizeId: prize.id,
+        status: "revealed",
+        prizeName: prize.name,
+        prizeSponsor: prize.sponsor || "",
+        lastWinners: chosenGuests.map((g) => ({
+          guestName: g.name,
+          guestRole: g.role,
+          guestUnit: g.unit || ""
+        })),
+        actionId: Date.now()
+      };
     });
 
     // 豪華揭曉畫面（觸發聚光燈旋轉＋金屬微光掃過）
@@ -750,16 +798,28 @@
 
   function renderGuestTable() {
     const state = store.state;
-    const wonMap = new Map((state.winners || []).map((w) => [w.guestId, w]));
+    // 依 guestId 彙整所有中獎紀錄（支援顯示中 2 份以上）
+    const winMap = new Map();
+    (state.winners || []).slice().reverse().forEach((w) => {
+      if (!winMap.has(w.guestId)) winMap.set(w.guestId, []);
+      winMap.get(w.guestId).push(w);
+    });
+
     const kw = (el.guestSearch.value || "").trim().toLowerCase();
     const roleFilter = el.guestRoleFilter.value;
+    const winFilter = el.guestWinFilter ? el.guestWinFilter.value : "all";
 
     const totalStaff = state.guests.filter((g) => g.role === "staff").length;
     const totalVol = state.guests.filter((g) => g.role === "volunteer").length;
-    el.guestSummaryBar.textContent = `共 ${state.guests.length} 位來賓（教職員工 ${totalStaff} 位、志工 ${totalVol} 位）`;
+    const multiWinnersCount = state.guests.filter((g) => (winMap.get(g.id)?.length || 0) >= 2).length;
+    el.guestSummaryBar.textContent = `共 ${state.guests.length} 位來賓（教職員工 ${totalStaff} 位、志工 ${totalVol} 位${multiWinnersCount > 0 ? `｜其中 ${multiWinnersCount} 位已中 2 份以上` : ""}）`;
 
     const filtered = state.guests.filter((g) => {
+      const cnt = winMap.get(g.id)?.length || 0;
       if (roleFilter !== "all" && g.role !== roleFilter) return false;
+      if (winFilter === "0" && cnt !== 0) return false;
+      if (winFilter === "1" && cnt !== 1) return false;
+      if (winFilter === "2+" && cnt < 2) return false;
       if (kw && !`${g.name} ${g.unit || ""}`.toLowerCase().includes(kw)) return false;
       return true;
     });
@@ -769,9 +829,22 @@
       return;
     }
 
+    const renderWinCell = (wins) => {
+      if (!wins || wins.length === 0) {
+        return `<span class="status-wait">尚未中獎</span>`;
+      }
+      const listHtml = wins
+        .map((w) => `第${Math.max(1, Number(w.round || 1))}輪：${escapeHtml(w.prizeName)}`)
+        .join("、");
+      if (wins.length >= 2) {
+        return `<span class="multi-win-badge">🏆 已中 ${wins.length} 份</span><div class="win-list-sub">${listHtml}</div>`;
+      }
+      return `<span class="status-won">已中 1 份</span><div class="win-list-sub">${listHtml}</div>`;
+    };
+
     el.guestTableBody.innerHTML = filtered
       .map((g, i) => {
-        const win = wonMap.get(g.id);
+        const wins = winMap.get(g.id) || [];
         if (editingGuestId === g.id) {
           return `
             <tr data-edit-guest-row="${escapeHtml(g.id)}">
@@ -784,7 +857,7 @@
                 </select>
               </td>
               <td><input type="text" class="cell-input" id="editGuestUnit" value="${escapeHtml(g.unit || "")}" /></td>
-              <td>${win ? `<span class="status-won">已中獎（${escapeHtml(win.prizeName)}）</span>` : `<span class="status-wait">尚未中獎</span>`}</td>
+              <td>${renderWinCell(wins)}</td>
               <td>
                 <button class="table-action-btn save" data-save-guest="${escapeHtml(g.id)}">儲存</button>
                 <button class="table-action-btn" data-cancel-guest>取消</button>
@@ -798,7 +871,7 @@
             <td><strong>${escapeHtml(g.name)}</strong></td>
             <td><span class="role-pill ${g.role}">${roleLabel(g.role)}</span></td>
             <td>${escapeHtml(g.unit || "-")}</td>
-            <td>${win ? `<span class="status-won">已中獎（${escapeHtml(win.prizeName)}）</span>` : `<span class="status-wait">尚未中獎</span>`}</td>
+            <td>${renderWinCell(wins)}</td>
             <td>
               <button class="table-action-btn" data-edit-guest="${escapeHtml(g.id)}">編輯</button>
               <button class="table-action-btn del" data-del-guest="${escapeHtml(g.id)}">刪除</button>
@@ -1461,17 +1534,23 @@
   }
 
   function bindEvents() {
-    el.btnToggleSidebar.addEventListener("click", () => {
+    el.btnToggleSidebar?.addEventListener("click", () => {
       el.mainLayout.classList.toggle("sidebar-collapsed");
     });
 
-    el.btnSound.addEventListener("click", async () => {
+    if (el.btnOpenStageWindow) {
+      const stageUrl = new URL("index.html", window.location.href);
+      stageUrl.searchParams.set("event", store.eventId);
+      el.btnOpenStageWindow.href = stageUrl.toString();
+    }
+
+    el.btnSound?.addEventListener("click", async () => {
       await store.save((s) => {
         s.soundEnabled = !s.soundEnabled;
       });
     });
 
-    el.btnFullscreen.addEventListener("click", () => {
+    el.btnFullscreen?.addEventListener("click", () => {
       if (!document.fullscreenElement) {
         document.documentElement.requestFullscreen?.().catch(() => {});
       } else {
@@ -1529,18 +1608,29 @@
     });
     el.btnExportGuests.addEventListener("click", () => {
       if (!store.state.guests.length) return toast("目前無來賓名單可匯出");
+      const winMap = new Map();
+      (store.state.winners || []).slice().reverse().forEach((w) => {
+        if (!winMap.has(w.guestId)) winMap.set(w.guestId, []);
+        winMap.get(w.guestId).push(w);
+      });
       downloadTemplate(
         `來賓名單_${new Date().toISOString().slice(0, 10)}.xlsx`,
-        store.state.guests.map((g) => ({
-          姓名: g.name,
-          身分: roleLabel(g.role),
-          處室單位: g.unit || ""
-        }))
+        store.state.guests.map((g) => {
+          const wins = winMap.get(g.id) || [];
+          return {
+            姓名: g.name,
+            身分: roleLabel(g.role),
+            處室單位: g.unit || "",
+            累計中獎次數: wins.length,
+            中獎品項: wins.map((w) => `第${Math.max(1, Number(w.round || 1))}輪：${w.prizeName}`).join("、")
+          };
+        })
       );
     });
     el.btnLoadDemoData.addEventListener("click", loadDemoData);
     el.guestSearch.addEventListener("input", renderGuestTable);
     el.guestRoleFilter.addEventListener("change", renderGuestTable);
+    el.guestWinFilter?.addEventListener("change", renderGuestTable);
     el.btnClearGuests.addEventListener("click", async () => {
       if (!confirm("確定清空所有來賓名單與中獎紀錄嗎？")) return;
       await store.save((s) => {
@@ -1626,9 +1716,18 @@
     el.btnExportWinners.addEventListener("click", exportWinnersExcel);
     el.btnResetWinners.addEventListener("click", async () => {
       if (!confirm("確定重置所有抽獎紀錄嗎？所有禮品數量、輪次與來賓資格都將恢復初始狀態。")) return;
+      const prize = getSelectedPrize();
       await store.save((s) => {
         s.currentRound = 1;
         s.winners = [];
+        s.liveStage = {
+          selectedPrizeId: prize ? prize.id : null,
+          status: "idle",
+          prizeName: prize ? prize.name : "校慶晚宴摸彩即將開始",
+          prizeSponsor: prize ? prize.sponsor || "" : "",
+          lastWinners: [],
+          actionId: Date.now()
+        };
       });
       resetStageDisplay();
       toast("已重置所有抽獎紀錄並回到第 1 輪");
@@ -1653,10 +1752,10 @@
 
     el.btnCopyShareUrl.addEventListener("click", () => {
       const code = el.inputEventId.value.trim() || store.eventId;
-      const url = new URL(window.location.href);
+      const url = new URL("index.html", window.location.href);
       url.searchParams.set("event", code);
       navigator.clipboard?.writeText(url.toString()).then(
-        () => toast("已複製多台同步網址！"),
+        () => toast("已複製投影大螢幕網址！"),
         () => toast(url.toString())
       );
     });

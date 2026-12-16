@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>工作人員控台｜校慶晚宴摸彩系統</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Noto+Serif+TC:wght@600;700;900&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body data-theme="obsidian-gold" class="control-page">
+  <canvas id="confettiCanvas" aria-hidden="true"></canvas>
+
+  <!-- 頂部導覽列（控台專用） -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-emblem">🎛️</div>
+      <div class="brand-text">
+        <h1 id="displayTitle">校慶晚宴摸彩控台</h1>
+        <p id="displaySubtitle">STAFF CONTROL CONSOLE · 賓客不可見</p>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <span id="syncBadge" class="sync-badge local" title="資料儲存狀態">● 本機模式</span>
+      <a id="btnOpenStageWindow" href="index.html" target="_blank" class="icon-btn" style="text-decoration:none;" title="另開純淨投影大螢幕分頁（不含獎品數量與後台）">🖥️ 開啟投影大螢幕</a>
+      <button id="btnSound" class="icon-btn" title="開關控台端音效">🔊 音效開</button>
+      <button id="btnOpenAdmin" class="primary-ghost-btn">⚙️ 活動管理</button>
+    </div>
+  </header>
+
+  <!-- 主體區域：左側獎項選擇清單 + 右側大螢幕遙控面板 -->
+  <main class="main-layout" id="mainLayout">
+    <!-- 左側獎項清單（僅控台可見完整數量與市價） -->
+    <aside class="prize-sidebar" id="prizeSidebar">
+      <div class="sidebar-header">
+        <h2>🎁 選擇要抽的獎項</h2>
+        <span id="sidebarSummary" class="sidebar-summary">0 項</span>
+      </div>
+      <div id="prizeList" class="prize-list"></div>
+    </aside>
+
+    <!-- 右側大螢幕即時遙控台 -->
+    <section class="stage-area">
+      <div class="current-prize-banner" id="currentPrizeBanner">
+        <div class="prize-meta-row">
+          <span class="round-pill hidden" id="stageRoundBadge">🔥 第 2 輪加碼摸彩</span>
+          <span class="prize-tier-tag" id="stagePrizeTier">精選好禮</span>
+          <span class="prize-sponsor-tag" id="stagePrizeSponsor"></span>
+        </div>
+        <h2 class="stage-prize-name" id="stagePrizeName">請先由右上角「活動管理」匯入名單與禮品</h2>
+        <div class="stage-prize-stats" id="stagePrizeStats">
+          <span>本獎待抽出：<strong id="stagePrizeRem">0</strong> / <span id="stagePrizeTotal">0</span> 名</span>
+          <span class="divider-dot">·</span>
+          <span>本輪未中來賓：<strong id="stageGuestRem">0</strong> 位</span>
+        </div>
+      </div>
+
+      <!-- 控台即時預覽卡片（與投影大螢幕同步） -->
+      <div class="draw-stage-card" id="drawStageCard">
+        <div class="stage-sunburst" aria-hidden="true"></div>
+        <div class="stage-shimmer" aria-hidden="true"></div>
+        <div class="stage-ornament top-left"></div>
+        <div class="stage-ornament top-right"></div>
+        <div class="stage-ornament bottom-left"></div>
+        <div class="stage-ornament bottom-right"></div>
+
+        <div id="drawDisplay" class="draw-display idle">
+          <div class="idle-prompt">
+            <div class="idle-icon">🎛️</div>
+            <div class="idle-text">選好左側獎項後，按下方「開始摸彩」即可同步驅動投影大螢幕</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 抽獎操作控制列 -->
+      <div class="draw-controls">
+        <div class="batch-selector">
+          <label for="drawCountSelect">本次抽出</label>
+          <select id="drawCountSelect">
+            <option value="1" selected>1 位</option>
+            <option value="2">2 位</option>
+            <option value="3">3 位</option>
+            <option value="5">5 位</option>
+            <option value="10">10 位</option>
+            <option value="all">全部剩餘名額</option>
+          </select>
+        </div>
+
+        <button id="btnDraw" class="draw-main-btn">
+          <span class="btn-shine"></span>
+          <span id="btnDrawLabel">開始摸彩</span>
+        </button>
+
+        <button id="btnNextRoundQuick" class="next-round-btn hidden" title="開啟下一輪全體摸彩">
+          ✨ 開啟第 <span id="nextRoundNumLabel">2</span> 輪
+        </button>
+
+        <button id="btnShowPrizeWinners" class="secondary-btn" title="檢視本獎項已中獎名單">
+          本獎項得主 (<span id="currentPrizeWonCount">0</span>)
+        </button>
+      </div>
+
+      <!-- 本獎項已中獎名單快速條 -->
+      <div id="stageWinnersStrip" class="stage-winners-strip hidden">
+        <div class="strip-header">
+          <span>🎉 本獎項得獎名單</span>
+          <button id="btnCloseStrip" class="text-btn">收合</button>
+        </div>
+        <div id="stageWinnersList" class="strip-chips"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 公開活動管理彈窗（完全不含任何隱藏規則項目） -->
+  <div id="adminModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="adminModalTitle">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h2 id="adminModalTitle">⚙️ 活動管理中心</h2>
+        <button id="btnCloseAdmin" class="close-btn" aria-label="關閉">✕</button>
+      </div>
+
+      <nav class="admin-tabs">
+        <button class="tab-btn active" data-tab="guests">👥 來賓名單</button>
+        <button class="tab-btn" data-tab="prizes">🎁 禮品清單</button>
+        <button class="tab-btn" data-tab="winners">🏆 中獎紀錄</button>
+        <button class="tab-btn" data-tab="settings">☁️ 雲端與外觀</button>
+      </nav>
+
+      <div class="modal-body">
+        <!-- 分頁 1：來賓名單 -->
+        <section id="tab-guests" class="tab-pane active">
+          <div class="toolbar">
+            <div class="toolbar-group">
+              <label class="file-btn">
+                📥 匯入 Excel / CSV
+                <input type="file" id="inputImportGuests" accept=".xlsx,.xls,.csv" hidden />
+              </label>
+              <select id="guestImportMode" class="mini-select" title="匯入方式">
+                <option value="replace">覆蓋現有名單</option>
+                <option value="append">附加至現有名單</option>
+              </select>
+              <button id="btnDownloadGuestTpl" class="ghost-btn">📄 下載範本</button>
+              <button id="btnExportGuests" class="ghost-btn">📤 匯出名單</button>
+              <button id="btnLoadDemoData" class="ghost-btn">✨ 載入範例資料</button>
+            </div>
+            <div class="toolbar-group">
+              <input type="text" id="guestSearch" class="search-input" placeholder="搜尋姓名或單位..." />
+              <select id="guestRoleFilter" class="mini-select">
+                <option value="all">全部身分</option>
+                <option value="staff">教職員工</option>
+                <option value="volunteer">志工</option>
+              </select>
+              <select id="guestWinFilter" class="mini-select" title="依中獎次數篩選">
+                <option value="all">全部中獎狀態</option>
+                <option value="0">尚未中獎</option>
+                <option value="1">已中 1 份</option>
+                <option value="2+">已中 2 份以上</option>
+              </select>
+              <button id="btnClearGuests" class="danger-ghost-btn">清空名單</button>
+            </div>
+          </div>
+
+          <form id="formAddGuest" class="inline-form">
+            <input type="text" id="newGuestName" placeholder="來賓姓名 *" required />
+            <select id="newGuestRole">
+              <option value="staff">教職員工</option>
+              <option value="volunteer">志工</option>
+            </select>
+            <input type="text" id="newGuestUnit" placeholder="處室／組別（選填）" />
+            <button type="submit" class="accent-btn">＋ 新增來賓</button>
+          </form>
+
+          <div class="summary-bar" id="guestSummaryBar">共 0 位來賓</div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>姓名</th>
+                  <th>身分</th>
+                  <th>處室／單位</th>
+                  <th>累計中獎紀錄</th>
+                  <th style="width:130px">操作</th>
+                </tr>
+              </thead>
+              <tbody id="guestTableBody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- 分頁 2：禮品清單 -->
+        <section id="tab-prizes" class="tab-pane">
+          <div class="toolbar">
+            <div class="toolbar-group">
+              <label class="file-btn">
+                📥 匯入 Excel / CSV
+                <input type="file" id="inputImportPrizes" accept=".xlsx,.xls,.csv" hidden />
+              </label>
+              <select id="prizeImportMode" class="mini-select" title="匯入方式">
+                <option value="replace">覆蓋現有禮品</option>
+                <option value="append">附加至現有禮品</option>
+              </select>
+              <button id="btnDownloadPrizeTpl" class="ghost-btn">📄 下載範本</button>
+              <button id="btnExportPrizes" class="ghost-btn">📤 匯出禮品</button>
+            </div>
+            <div class="toolbar-group">
+              <button id="btnClearPrizes" class="danger-ghost-btn">清空禮品</button>
+            </div>
+          </div>
+
+          <form id="formAddPrize" class="inline-form">
+            <input type="text" id="newPrizeName" placeholder="禮品名稱 *" required />
+            <input type="number" id="newPrizeValue" placeholder="價值（元）*" min="0" step="1" required />
+            <input type="number" id="newPrizeQty" placeholder="數量 *" min="1" step="1" value="1" required />
+            <input type="text" id="newPrizeSponsor" placeholder="贊助者／獎項等級（選填）" />
+            <button type="submit" class="accent-btn">＋ 新增禮品</button>
+          </form>
+
+          <div class="summary-bar" id="prizeSummaryBar">共 0 種禮品，合計 0 份</div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>順序</th>
+                  <th>禮品名稱</th>
+                  <th>價值（元）</th>
+                  <th>數量（剩餘/總數）</th>
+                  <th>贊助／備註</th>
+                  <th style="width:175px">操作</th>
+                </tr>
+              </thead>
+              <tbody id="prizeTableBody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- 分頁 3：中獎紀錄 -->
+        <section id="tab-winners" class="tab-pane">
+          <div class="toolbar">
+            <div class="toolbar-group">
+              <button id="btnExportWinners" class="accent-btn">📊 匯出得獎清冊（Excel）</button>
+              <input type="text" id="winnerSearch" class="search-input" placeholder="搜尋得獎者或禮品..." />
+            </div>
+            <div class="toolbar-group">
+              <button id="btnResetWinners" class="danger-ghost-btn">🔄 重置所有抽獎紀錄</button>
+            </div>
+          </div>
+
+          <div class="summary-bar" id="winnerSummaryBar">目前已抽出 0 位得獎者</div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>輪次</th>
+                  <th>禮品名稱</th>
+                  <th>價值</th>
+                  <th>得獎者</th>
+                  <th>身分</th>
+                  <th>處室／單位</th>
+                  <th>抽出時間</th>
+                  <th style="width:90px">操作</th>
+                </tr>
+              </thead>
+              <tbody id="winnerTableBody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- 分頁 4：雲端與外觀 -->
+        <section id="tab-settings" class="tab-pane">
+          <div class="settings-grid">
+            <div class="settings-card">
+              <h3>🎨 活動標題與晚宴主題</h3>
+              <div class="field-group">
+                <label for="inputEventTitle">主標題（會同步顯示於投影大螢幕）</label>
+                <input type="text" id="inputEventTitle" placeholder="校慶晚宴摸彩盛典" />
+              </div>
+              <div class="field-group">
+                <label for="inputEventSubtitle">副標題</label>
+                <input type="text" id="inputEventSubtitle" placeholder="ANNIVERSARY GALA LUCKY DRAW" />
+              </div>
+              <div class="field-group">
+                <label>配色風格（大螢幕同步套用）</label>
+                <div class="theme-picker">
+                  <button type="button" class="theme-chip" data-theme-pick="obsidian-gold">🖤 尊榮黑金</button>
+                  <button type="button" class="theme-chip" data-theme-pick="platinum-gold">🤍 璀璨白金</button>
+                  <button type="button" class="theme-chip" data-theme-pick="crimson-gold">🍷 皇室酒紅金</button>
+                  <button type="button" class="theme-chip" data-theme-pick="midnight-gold">🌌 典雅午夜藍</button>
+                </div>
+              </div>
+              <button id="btnSaveAppearance" class="accent-btn">儲存外觀設定</button>
+            </div>
+
+            <div class="settings-card">
+              <h3>☁️ Firebase Firestore 高速雲端同步</h3>
+              <p class="help-text">
+                已啟用雲端同步時，工作人員在控台（本頁）切換獎項或按下抽獎，投影大螢幕（index.html）會毫秒級即時聯動演出。
+              </p>
+              <div class="field-group">
+                <label for="inputEventId">活動代碼（控台與大螢幕相同即自動同步）</label>
+                <div class="row-gap">
+                  <input type="text" id="inputEventId" placeholder="anniversary-banquet-2026" />
+                  <button id="btnCopyShareUrl" class="ghost-btn" type="button">📋 複製大螢幕網址</button>
+                </div>
+              </div>
+              <div class="field-group">
+                <label for="inputFbJson">貼上 firebaseConfig（JSON 或物件程式碼皆可）</label>
+                <textarea id="inputFbJson" rows="6" placeholder='{ "apiKey": "...", "authDomain": "...", "projectId": "...", "storageBucket": "...", "messagingSenderId": "...", "appId": "..." }'></textarea>
+              </div>
+              <div class="row-gap">
+                <button id="btnSaveFirebase" class="accent-btn" type="button">🔗 連線並啟用雲端同步</button>
+                <button id="btnClearFirebase" class="ghost-btn" type="button">切回本機模式</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="modal-footer">
+        <span id="sysVersionLabel" class="version-label">v1.0.0 · 校慶晚宴摸彩系統</span>
+        <span class="footer-hint">控台與投影大螢幕已分離，賓客端不顯示名單與數量</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 進入下一輪提醒彈窗（僅在控台端跳出，絕不投影於賓客大螢幕） -->
+  <div id="nextRoundModal" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="next-round-card">
+      <div class="next-round-icon">🎊</div>
+      <h2 id="nextRoundTitle">本輪摸彩圓滿完成！</h2>
+      <p id="nextRoundDesc" class="next-round-desc">
+        場上仍有加碼好禮尚未抽出，是否立即開啟下一輪摸彩，讓全體來賓重新參與抽獎？
+      </p>
+      <div class="next-round-actions">
+        <button id="btnDismissNextRound" class="ghost-btn" type="button">稍後再開啟</button>
+        <button id="btnConfirmNextRound" class="draw-main-btn" style="min-width:210px;padding:13px 30px;font-size:19px;" type="button">
+          ✨ 開啟第 2 輪摸彩
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div id="sysMaintHost"></div>
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+
+  <script src="firebase-config.js"></script>
+  <script src="store.js"></script>
+  <script src="raffle-engine.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

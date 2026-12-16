@@ -18,6 +18,15 @@
       guests: [],   // { id, name, role: 'staff' | 'volunteer', unit, note }
       prizes: [],   // { id, name, value: number, quantity: number, sponsor, tier, order }
       winners: [],  // { id, round, prizeId, prizeName, prizeValue, guestId, guestName, guestRole, guestUnit, drawnAt }
+      // 控台與投影大螢幕即時同步狀態（不洩漏總數與名單）
+      liveStage: {
+        selectedPrizeId: null,
+        status: "idle", // "idle" | "rolling" | "revealed"
+        prizeName: "",
+        prizeSponsor: "",
+        lastWinners: [],
+        actionId: 0
+      },
       // 內部進階設定（以混淆鍵名存放，一般畫面不顯示）
       _ext: {
         en: true,
@@ -106,12 +115,28 @@
         guests: Array.isArray(incoming.guests) ? incoming.guests : [],
         prizes: Array.isArray(incoming.prizes) ? incoming.prizes : [],
         winners: Array.isArray(incoming.winners) ? incoming.winners : [],
+        liveStage: { ...base.liveStage, ...(incoming.liveStage || {}) },
         _ext: { ...base._ext, ...(incoming._ext || {}) }
       };
     }
 
     async init() {
       this.loadLocal();
+      // 同電腦雙螢幕（控台＋投影大螢幕）透過 localStorage 事件即時同步
+      if (!this._storageBound) {
+        this._storageBound = true;
+        global.addEventListener("storage", (e) => {
+          if (e.key === this.localKey && e.newValue) {
+            try {
+              const incoming = JSON.parse(e.newValue);
+              if (incoming && incoming.updatedAt !== this.state.updatedAt) {
+                this.state = this._mergeState(incoming);
+                this.emit();
+              }
+            } catch (_) {}
+          }
+        });
+      }
       const fbConfig = getEffectiveFirebaseConfig();
       if (fbConfig && global.firebase && global.firebase.firestore) {
         try {
