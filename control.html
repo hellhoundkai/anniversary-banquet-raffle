@@ -122,14 +122,14 @@
       </div>
 
       <nav class="admin-tabs">
-        <button class="tab-btn active" data-tab="guests">👥 來賓名單</button>
+        <button class="tab-btn active" data-tab="guests">👥 抽獎名冊</button>
         <button class="tab-btn" data-tab="prizes">🎁 禮品清單</button>
         <button class="tab-btn" data-tab="winners">🏆 中獎紀錄</button>
         <button class="tab-btn" data-tab="settings">☁️ 雲端與外觀</button>
       </nav>
 
       <div class="modal-body">
-        <!-- 分頁 1：來賓名單 -->
+        <!-- 分頁 1：抽獎名冊 -->
         <section id="tab-guests" class="tab-pane active">
           <div class="toolbar">
             <div class="toolbar-group">
@@ -138,11 +138,11 @@
                 <input type="file" id="inputImportGuests" accept=".xlsx,.xls,.csv" hidden />
               </label>
               <select id="guestImportMode" class="mini-select" title="匯入方式">
-                <option value="replace">覆蓋現有名單</option>
-                <option value="append">附加至現有名單</option>
+                <option value="replace">覆蓋現有名冊</option>
+                <option value="append">附加至現有名冊</option>
               </select>
               <button id="btnDownloadGuestTpl" class="ghost-btn">📄 下載範本</button>
-              <button id="btnExportGuests" class="ghost-btn">📤 匯出名單</button>
+              <button id="btnExportGuests" class="ghost-btn">📤 匯出名冊</button>
               <button id="btnLoadDemoData" class="ghost-btn">✨ 載入範例資料</button>
             </div>
             <div class="toolbar-group">
@@ -158,7 +158,7 @@
                 <option value="1">已中 1 份</option>
                 <option value="2+">已中 2 份以上</option>
               </select>
-              <button id="btnClearGuests" class="danger-ghost-btn">清空名單</button>
+              <button id="btnClearGuests" class="danger-ghost-btn">清空名冊</button>
             </div>
           </div>
 
@@ -324,7 +324,25 @@
 
       <div class="modal-footer">
         <span id="sysVersionLabel" class="version-label">v1.0.0 · 校慶晚宴摸彩系統</span>
-        <span class="footer-hint">控台與投影大螢幕已分離，賓客端不顯示名單與數量</span>
+        <span class="footer-hint">控台與投影大螢幕已分離，賓客端不顯示名冊與數量</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 撤銷得獎紀錄確認彈窗（可選擇僅撤銷或同時移出抽獎名冊） -->
+  <div id="revokeModal" class="modal-overlay hidden" role="dialog" aria-modal="true" style="z-index:700;">
+    <div class="next-round-card" style="width:min(460px,100%);">
+      <div class="next-round-icon" style="font-size:42px;">⚠️</div>
+      <h2 style="font-size:22px;">撤銷得獎紀錄</h2>
+      <p id="revokeModalDesc" class="next-round-desc"></p>
+      <div style="display:flex;flex-direction:column;gap:10px;width:100%;margin-top:4px;">
+        <button id="btnRevokeAndDelete" class="danger-ghost-btn" style="padding:12px 16px;font-size:14px;font-weight:700;" type="button">
+          🚫 撤銷並移出抽獎名冊（未到場，不再參與抽獎）
+        </button>
+        <button id="btnRevokeKeep" class="primary-ghost-btn" style="padding:12px 16px;font-size:14px;" type="button">
+          🔄 僅撤銷得獎（保留於抽獎名冊，可再被抽中）
+        </button>
+        <button id="btnRevokeCancel" class="ghost-btn" style="padding:10px 16px;" type="button">取消</button>
       </div>
     </div>
   </div>

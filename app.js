@@ -68,6 +68,12 @@
     btnDismissNextRound: document.getElementById("btnDismissNextRound"),
     btnConfirmNextRound: document.getElementById("btnConfirmNextRound"),
 
+    revokeModal: document.getElementById("revokeModal"),
+    revokeModalDesc: document.getElementById("revokeModalDesc"),
+    btnRevokeAndDelete: document.getElementById("btnRevokeAndDelete"),
+    btnRevokeKeep: document.getElementById("btnRevokeKeep"),
+    btnRevokeCancel: document.getElementById("btnRevokeCancel"),
+
     adminModal: document.getElementById("adminModal"),
     btnCloseAdmin: document.getElementById("btnCloseAdmin"),
     sysVersionLabel: document.getElementById("sysVersionLabel"),
@@ -774,16 +780,37 @@
     }
   }
 
-  async function revokeWinner(winnerId) {
+  let pendingRevokeWinnerId = null;
+
+  function revokeWinner(winnerId) {
     const target = (store.state.winners || []).find((w) => w.id === winnerId);
     if (!target) return;
-    if (!confirm(`確定取消「${target.guestName}」的「${target.prizeName}」中獎資格嗎？\n（取消後該名額會釋放回本獎項，且該來賓可重新參與抽獎）`)) {
-      return;
-    }
+    pendingRevokeWinnerId = winnerId;
+    el.revokeModalDesc.innerHTML = `確定要撤銷 <strong>${escapeHtml(target.guestName)}</strong> 的「<strong>${escapeHtml(target.prizeName)}</strong>」得獎紀錄嗎？<br/><span style="font-size:13px;">釋放後的獎品名額會回到該獎項供補抽。若對方未到場，建議一併從「抽獎名冊」移出。</span>`;
+    el.revokeModal.classList.remove("hidden");
+  }
+
+  async function executeRevoke(removeGuest) {
+    const winnerId = pendingRevokeWinnerId;
+    pendingRevokeWinnerId = null;
+    el.revokeModal.classList.add("hidden");
+    if (!winnerId) return;
+
+    const target = (store.state.winners || []).find((w) => w.id === winnerId);
+    if (!target) return;
+
     await store.save((s) => {
       s.winners = s.winners.filter((w) => w.id !== winnerId);
+      if (removeGuest) {
+        s.guests = s.guests.filter((g) => g.id !== target.guestId);
+      }
     });
-    toast(`已釋放 ${target.guestName} 的中獎名額`);
+
+    if (removeGuest) {
+      toast(`已撤銷 ${target.guestName} 的得獎紀錄，並從抽獎名冊移出`);
+    } else {
+      toast(`已撤銷 ${target.guestName} 的得獎紀錄（保留於抽獎名冊）`);
+    }
   }
 
   /* =========================================================
@@ -1569,6 +1596,13 @@
     });
     el.btnConfirmNextRound.addEventListener("click", enterNextRound);
 
+    el.btnRevokeAndDelete?.addEventListener("click", () => executeRevoke(true));
+    el.btnRevokeKeep?.addEventListener("click", () => executeRevoke(false));
+    el.btnRevokeCancel?.addEventListener("click", () => {
+      pendingRevokeWinnerId = null;
+      el.revokeModal.classList.add("hidden");
+    });
+
     el.btnShowPrizeWinners.addEventListener("click", () => {
       el.stageWinnersStrip.classList.toggle("hidden");
     });
@@ -1600,21 +1634,21 @@
       e.target.value = "";
     });
     el.btnDownloadGuestTpl.addEventListener("click", () => {
-      downloadTemplate("來賓名單範本.xlsx", [
+      downloadTemplate("抽獎名冊範本.xlsx", [
         { 姓名: "王小明", 身分: "教職員工", 處室單位: "教務處" },
         { 姓名: "陳美華", 身分: "教職員工", 處室單位: "輔導室" },
         { 姓名: "林志強", 身分: "志工", 處室單位: "家長愛心志工團" }
       ]);
     });
     el.btnExportGuests.addEventListener("click", () => {
-      if (!store.state.guests.length) return toast("目前無來賓名單可匯出");
+      if (!store.state.guests.length) return toast("目前無抽獎名冊可匯出");
       const winMap = new Map();
       (store.state.winners || []).slice().reverse().forEach((w) => {
         if (!winMap.has(w.guestId)) winMap.set(w.guestId, []);
         winMap.get(w.guestId).push(w);
       });
       downloadTemplate(
-        `來賓名單_${new Date().toISOString().slice(0, 10)}.xlsx`,
+        `抽獎名冊_${new Date().toISOString().slice(0, 10)}.xlsx`,
         store.state.guests.map((g) => {
           const wins = winMap.get(g.id) || [];
           return {
@@ -1632,14 +1666,14 @@
     el.guestRoleFilter.addEventListener("change", renderGuestTable);
     el.guestWinFilter?.addEventListener("change", renderGuestTable);
     el.btnClearGuests.addEventListener("click", async () => {
-      if (!confirm("確定清空所有來賓名單與中獎紀錄嗎？")) return;
+      if (!confirm("確定清空所有抽獎名冊與中獎紀錄嗎？")) return;
       await store.save((s) => {
         s.currentRound = 1;
         s.guests = [];
         s.winners = [];
       });
       resetStageDisplay();
-      toast("已清空來賓名單");
+      toast("已清空抽獎名冊");
     });
     el.formAddGuest.addEventListener("submit", async (e) => {
       e.preventDefault();
